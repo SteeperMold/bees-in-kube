@@ -11,6 +11,7 @@ from clients.models.binding import (
     ProjectRoleTemplateBinding,
     ProjectRoleTemplateBindingCreate,
 )
+from clients.models.auth import LoginRequest, LoginResponse
 
 
 class RancherClient:
@@ -38,6 +39,21 @@ class RancherClient:
 
     async def close(self) -> None:
         await self._client.aclose()
+
+    async def login(self, username: str, password: str) -> str:
+        payload = LoginRequest(username=username, password=password)
+
+        request = self._client.build_request(
+            method=http.HTTPMethod.POST,
+            url="/v3-public/localProviders/local",
+            params={"action": "login"},
+            json=payload.model_dump(by_alias=True),
+            headers={"Authorization": ""},
+        )
+
+        response = await self._exec_request(request)
+
+        return LoginResponse.model_validate_json(response.content).token
 
     async def create_project(
         self,
