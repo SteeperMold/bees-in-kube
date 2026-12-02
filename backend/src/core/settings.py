@@ -24,6 +24,10 @@ class Settings(pydantic_settings.BaseSettings):
     RANCHER_API_TOKEN: str = "YOUR_API_TOKEN"
     RANCHER_VERIFY_SSL: bool = False
     RANCHER_TIMEOUT: float = 10.0
+    RANCHER_PORT: int = 8443
+    RANCHER_CLUSTER_ID: str = "local"
+    SANDBOX_NAMESPACE_TIMEOUT: float = 120.0
+    SANDBOX_POLL_INTERVAL: float = 2.0
 
 
 @functools.lru_cache
