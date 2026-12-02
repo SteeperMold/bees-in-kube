@@ -38,10 +38,19 @@ services:
       dockerfile: Dockerfile
     container_name: backend
     restart: unless-stopped
+    environment:
+      RANCHER_BASE_URL: https://rancher
+      RANCHER_PORT: ${RANCHER_PORT:-8443}
+      RANCHER_API_TOKEN_FILE: /shared/rancher_token.txt
     ports:
       - "8000:8000"
     env_file:
       - ./backend/.env
+    volumes:
+      - rancher_token:/shared:ro
+    depends_on:
+      rancher-init:
+        condition: service_completed_successfully
 
   frontend:
     build:
