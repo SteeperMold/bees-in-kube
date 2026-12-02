@@ -13,5 +13,5 @@ class ResourceBase(BaseModel):
 
 
 class ResourceStates(BaseModel):
-    state: Literal["active", "provisioning", "updating", "removing"]
-    transitioning: Literal["yes", "no", "error"]
+    state: str
+    transitioning: str
