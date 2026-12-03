@@ -31,13 +31,13 @@ class SandboxService:
     def __init__(
         self,
         rancher: RancherClient,
-        external_endpoint: str,
+        external_endpoint: str | None = None,
         cluster_id: str = "local",
         namespace_timeout: float = 120.0,
         poll_interval: float = 2.0,
     ) -> None:
         self._rancher = rancher
-        self._endpoint = external_endpoint.rstrip("/")
+        self._endpoint = external_endpoint.rstrip("/") if external_endpoint else None
         self._cluster_id = cluster_id
         self._namespace_timeout = namespace_timeout
         self._poll_interval = poll_interval
@@ -100,9 +100,14 @@ class SandboxService:
                 self._cluster_id, user_token
             )
 
-            endpoint = f"{self._endpoint}/k8s/clusters/{self._cluster_id}"
+            if self._endpoint:
+                endpoint = f"{self._endpoint}/k8s/clusters/{self._cluster_id}"
 
-            config = self._replace_server(kubeconfig.config, endpoint)
+                config = self._replace_server(kubeconfig.config, endpoint)
+            else:
+                config = kubeconfig.config
+                
+                endpoint = self._extract_server(config)
 
             return Sandbox(
                 id=sandbox_id,
@@ -112,6 +117,7 @@ class SandboxService:
                 kubeconfig=config,
                 created_at=created_at,
             )
+        
         except RancherError as error:
             logger.error("Rancher error: %s (status=%s)", error, error.status_code)
             if error.status_code == 409:
@@ -124,8 +130,10 @@ class SandboxService:
                 raise SandboxError("Rancher не смог создать песочницу", 502) from error
             
             raise SandboxError("Rancher временно недоступен", 503) from error
+        
         except SandboxError:
             raise
+        
         except Exception as error:
             logger.exception("Sandbox creation failed")
             raise SandboxError("Не удалось создать песочницу") from error
@@ -163,6 +171,15 @@ class SandboxService:
             raise SandboxError("Rancher вернул некорректный kubeconfig")
         
         return updated
+
+    @staticmethod
+    def _extract_server(config: str) -> str:
+        match = re.search(r"(?m)^[ \t]*server:[ \t]*\"?([^\s\"]+)\"?", config)
+
+        if match is None:
+            raise SandboxError("Rancher вернул некорректный kubeconfig")
+
+        return match.group(1)
 
     @staticmethod
     def _generate_password() -> str:

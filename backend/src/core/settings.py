@@ -32,7 +32,7 @@ class Settings(pydantic_settings.BaseSettings):
     RANCHER_VERIFY_SSL: bool = False
     RANCHER_TIMEOUT: float = 10.0
     
-    RANCHER_PORT: int = 8443
+    RANCHER_PUBLIC_URL: str | None = None
     RANCHER_CLUSTER_ID: str = "local"
 
     SANDBOX_NAMESPACE_TIMEOUT: float = 120.0
