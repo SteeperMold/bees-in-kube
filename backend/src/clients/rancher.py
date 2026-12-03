@@ -7,6 +7,11 @@ from clients.models.kubeconfig import Kubeconfig
 from clients.models.namespace import Namespace, NamespaceCreate
 from clients.models.project import RancherProject, RancherProjectCreate
 from clients.models.user import User, UserCreate
+from clients.models.binding import (
+    ProjectRoleTemplateBinding,
+    ProjectRoleTemplateBindingCreate,
+)
+from clients.models.auth import LoginRequest, LoginResponse
 
 
 class RancherClient:
@@ -34,6 +39,21 @@ class RancherClient:
 
     async def close(self) -> None:
         await self._client.aclose()
+
+    async def login(self, username: str, password: str) -> str:
+        payload = LoginRequest(username=username, password=password)
+
+        request = self._client.build_request(
+            method=http.HTTPMethod.POST,
+            url="/v3-public/localProviders/local",
+            params={"action": "login"},
+            json=payload.model_dump(by_alias=True),
+            headers={"Authorization": ""},
+        )
+
+        response = await self._exec_request(request)
+
+        return LoginResponse.model_validate_json(response.content).token
 
     async def create_project(
         self,
@@ -136,6 +156,28 @@ class RancherClient:
         response = await self._exec_request(request)
 
         return User.model_validate_json(response.content)
+
+    async def create_project_role_binding(
+        self,
+        project_id: str,
+        user_id: str,
+        role_template_id: str = "project-member",
+    ) -> ProjectRoleTemplateBinding:
+        payload = ProjectRoleTemplateBindingCreate(
+            project_id=project_id,
+            user_id=user_id,
+            role_template_id=role_template_id,
+        )
+
+        request = self._client.build_request(
+            method=http.HTTPMethod.POST,
+            url="/v3/projectroletemplatebindings",
+            json=payload.model_dump(by_alias=True),
+        )
+
+        response = await self._exec_request(request)
+
+        return ProjectRoleTemplateBinding.model_validate_json(response.content)
 
     async def generate_kubeconfig(self, cluster_id: str, user_token: str) -> Kubeconfig:
         request = self._client.build_request(

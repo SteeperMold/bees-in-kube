@@ -5,6 +5,7 @@ from fastapi import FastAPI
 
 from api.router import api_router
 from clients.rancher import RancherClient
+from services.sandbox_service import SandboxService
 from core.settings import get_settings
 
 settings = get_settings()
@@ -17,6 +18,14 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         api_token=settings.RANCHER_API_TOKEN,
         timeout=settings.RANCHER_TIMEOUT,
         verify_ssl=settings.RANCHER_VERIFY_SSL,
+    )
+
+    app.state.sandbox_service = SandboxService(
+        rancher=app.state.rancher_client,
+        external_endpoint=settings.RANCHER_PUBLIC_URL,
+        cluster_id=settings.RANCHER_CLUSTER_ID,
+        namespace_timeout=settings.SANDBOX_NAMESPACE_TIMEOUT,
+        poll_interval=settings.SANDBOX_POLL_INTERVAL,
     )
 
     yield
