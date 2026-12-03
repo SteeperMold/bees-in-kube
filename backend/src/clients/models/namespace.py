@@ -4,11 +4,12 @@ from clients.models.general import ResourceBase, ResourceStates
 
 
 class NamespaceBase(ResourceBase):
-    project_id: str
+    # В кластере есть системные namespace без проекта, Rancher отдаёт projectId = null.
+    project_id: str | None = None
 
 
 class NamespaceCreate(NamespaceBase):
-    pass
+    project_id: str
 
 
 class Namespace(NamespaceBase, ResourceStates):

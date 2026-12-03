@@ -5,6 +5,7 @@ import httpx
 from clients.exceptions import RancherError
 from clients.models.binding import (
     ProjectRoleTemplateBinding,
+    ProjectRoleTemplateBindingCreate,
     ProjectRoleTemplateBindingList,
 )
 from clients.models.kubeconfig import Kubeconfig
