@@ -3,7 +3,6 @@ from typing import Annotated
 from fastapi import Depends, Request
 
 from clients.rancher import RancherClient
-
 from services.sandbox_service import SandboxService
 
 
@@ -16,5 +15,4 @@ def get_sandbox_service(request: Request) -> SandboxService:
 
 
 RancherClientDep = Annotated[RancherClient, Depends(get_rancher_client)]
-
 SandboxServiceDep = Annotated[SandboxService, Depends(get_sandbox_service)]

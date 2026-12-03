@@ -1,3 +1,5 @@
+from pydantic import BaseModel, Field
+
 from clients.models.general import ResourceBase, ResourceStates
 
 
@@ -11,3 +13,7 @@ class NamespaceCreate(NamespaceBase):
 
 class Namespace(NamespaceBase, ResourceStates):
     id: str
+
+
+class NamespaceList(BaseModel):
+    data: list[Namespace] = Field(default_factory=list)
