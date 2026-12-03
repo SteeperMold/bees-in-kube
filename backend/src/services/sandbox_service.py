@@ -1,5 +1,5 @@
 import asyncio
-import re
+import yaml
 import secrets
 import string
 import uuid
@@ -41,6 +41,25 @@ class SandboxService:
         self._cluster_id = cluster_id
         self._namespace_timeout = namespace_timeout
         self._poll_interval = poll_interval
+
+    def _prepare_kubeconfig(self, config: str) -> tuple[str, str]:
+        """Возвращает (kubeconfig, endpoint). Подменяет адрес, если задан внешний."""
+        try:
+            data = yaml.safe_load(config)
+            clusters = data["clusters"]
+            first_server = clusters[0]["cluster"]["server"]
+        except (yaml.YAMLError, KeyError, IndexError, TypeError) as error:
+            raise SandboxError("Rancher вернул некорректный kubeconfig") from error
+
+        if not self._endpoint:
+            return config, first_server
+
+        endpoint = f"{self._endpoint}/k8s/clusters/{self._cluster_id}"
+
+        for cluster in clusters:
+            cluster["cluster"]["server"] = endpoint
+
+        return yaml.safe_dump(data, sort_keys=False), endpoint
 
     async def create_sandbox(self) -> Sandbox:
         short_id = uuid.uuid4().hex[:8]
@@ -100,14 +119,7 @@ class SandboxService:
                 self._cluster_id, user_token
             )
 
-            if self._endpoint:
-                endpoint = f"{self._endpoint}/k8s/clusters/{self._cluster_id}"
-
-                config = self._replace_server(kubeconfig.config, endpoint)
-            else:
-                config = kubeconfig.config
-                
-                endpoint = self._extract_server(config)
+            config, endpoint = self._prepare_kubeconfig(kubeconfig.config)
 
             return Sandbox(
                 id=sandbox_id,
@@ -155,31 +167,6 @@ class SandboxService:
             await asyncio.sleep(self._poll_interval)
 
         raise SandboxError("Истекло время ожидания готовности namespace", 503)
-
-    @staticmethod
-    def _replace_server(config: str, endpoint: str) -> str:
-        server_line = f"    server: {endpoint}"
-
-        updated, count = re.subn(
-            r"(?m)^\s*server:\s*\S+\s*$",
-            server_line,
-            config,
-            count=1,
-        )
-
-        if count != 1:
-            raise SandboxError("Rancher вернул некорректный kubeconfig")
-        
-        return updated
-
-    @staticmethod
-    def _extract_server(config: str) -> str:
-        match = re.search(r"(?m)^[ \t]*server:[ \t]*\"?([^\s\"]+)\"?", config)
-
-        if match is None:
-            raise SandboxError("Rancher вернул некорректный kubeconfig")
-
-        return match.group(1)
 
     @staticmethod
     def _generate_password() -> str:
