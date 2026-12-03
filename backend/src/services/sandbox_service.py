@@ -10,6 +10,8 @@ from datetime import UTC, datetime
 from functools import partial
 from http import HTTPStatus
 
+import yaml
+
 from clients.exceptions import RancherError
 from clients.models.binding import ProjectRoleTemplateBinding
 from clients.models.namespace import Namespace
@@ -53,6 +55,25 @@ class SandboxService:
         self._cluster_id = cluster_id
         self._namespace_timeout = namespace_timeout
         self._poll_interval = poll_interval
+
+    def _prepare_kubeconfig(self, config: str) -> tuple[str, str]:
+        """Возвращает (kubeconfig, endpoint). Подменяет адрес, если задан внешний."""
+        try:
+            data = yaml.safe_load(config)
+            clusters = data["clusters"]
+            first_server = clusters[0]["cluster"]["server"]
+        except (yaml.YAMLError, KeyError, IndexError, TypeError) as error:
+            raise SandboxError("Rancher вернул некорректный kubeconfig") from error
+
+        if not self._endpoint:
+            return config, first_server
+
+        endpoint = f"{self._endpoint}/k8s/clusters/{self._cluster_id}"
+
+        for cluster in clusters:
+            cluster["cluster"]["server"] = endpoint
+
+        return yaml.safe_dump(data, sort_keys=False), endpoint
 
     async def delete_sandbox(self, sandbox_id: str) -> None:
         label_selector = f"{SANDBOX_ID_LABEL}={sandbox_id}"
@@ -228,14 +249,7 @@ class SandboxService:
                 self._cluster_id, user_token
             )
 
-            if self._endpoint:
-                endpoint = f"{self._endpoint}/k8s/clusters/{self._cluster_id}"
-
-                config = self._replace_server(kubeconfig.config, endpoint)
-            else:
-                config = kubeconfig.config
-
-                endpoint = self._extract_server(config)
+            config, endpoint = self._prepare_kubeconfig(kubeconfig.config)
 
             return Sandbox(
                 id=sandbox_id,

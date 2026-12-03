@@ -8,6 +8,9 @@
 | [`decisions/0001-sandbox-model.md`](decisions/0001-sandbox-model.md) | ADR: что такое песочница и почему выбран проект + namespace + пользователь |
 | [`decisions/0002-bootstrap-and-tls.md`](decisions/0002-bootstrap-and-tls.md) | ADR: автоматическая настройка Rancher, выпуск токена и доверие TLS |
 | [`case.md`](case.md) | Карточка учебного кейса: цель, ограничения, план на 6 недель, критерии оценки |
+| [`bpmn.md`](bpmn.md) | Описание пользовательских бизнес-процессов и BPMN 2.0-диаграммы |
+| [`bpmn/user-sandbox-lifecycle.bpmn`](bpmn/user-sandbox-lifecycle.bpmn) | Получение песочницы: создание, исправление данных и повторная попытка |
+| [`bpmn/sandbox-deletion.bpmn`](bpmn/sandbox-deletion.bpmn) | Удаление песочницы: подтверждение, ошибка и повторная попытка |
 
 См. также:
 
