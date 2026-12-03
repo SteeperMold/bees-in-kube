@@ -1,5 +1,3 @@
-from typing import Literal
-
 from pydantic import BaseModel, ConfigDict, Field
 from pydantic.alias_generators import to_camel
 
@@ -13,5 +11,5 @@ class ResourceBase(BaseModel):
 
 
 class ResourceStates(BaseModel):
-    state: Literal["active", "provisioning", "updating", "removing"]
-    transitioning: Literal["yes", "no", "error"]
+    state: str
+    transitioning: str
