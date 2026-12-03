@@ -1,3 +1,5 @@
+from pydantic import BaseModel, Field
+
 from clients.models.general import ResourceBase, ResourceStates
 
 
@@ -11,3 +13,7 @@ class RancherProjectCreate(RancherProjectBase):
 
 class RancherProject(RancherProjectBase, ResourceStates):
     id: str
+
+
+class RancherProjectList(BaseModel):
+    data: list[RancherProject] = Field(default_factory=list)

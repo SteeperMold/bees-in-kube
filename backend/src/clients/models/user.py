@@ -1,4 +1,4 @@
-from pydantic import Field
+from pydantic import BaseModel, Field
 
 from clients.models.general import ResourceBase
 
@@ -15,3 +15,7 @@ class UserCreate(UserBase):
 
 class User(UserBase):
     id: str
+
+
+class UserList(BaseModel):
+    data: list[User] = Field(default_factory=list)

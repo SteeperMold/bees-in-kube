@@ -3,14 +3,14 @@ import http
 import httpx
 
 from clients.exceptions import RancherError
-from clients.models.kubeconfig import Kubeconfig
-from clients.models.namespace import Namespace, NamespaceCreate
-from clients.models.project import RancherProject, RancherProjectCreate
-from clients.models.user import User, UserCreate
 from clients.models.binding import (
     ProjectRoleTemplateBinding,
-    ProjectRoleTemplateBindingCreate,
+    ProjectRoleTemplateBindingList,
 )
+from clients.models.kubeconfig import Kubeconfig
+from clients.models.namespace import Namespace, NamespaceCreate, NamespaceList
+from clients.models.project import RancherProject, RancherProjectCreate, RancherProjectList
+from clients.models.user import User, UserCreate, UserList
 from clients.models.auth import LoginRequest, LoginResponse
 
 
@@ -79,15 +79,32 @@ class RancherClient:
 
         return RancherProject.model_validate_json(response.content)
 
-    async def delete_project(self, project_id: str) -> RancherProject:
+    async def list_projects(
+        self,
+        cluster_id: str,
+        label_selector: str | None = None
+    ) -> list[RancherProject]:
+        params = {"clusterId": cluster_id}
+        if label_selector is not None:
+            params["labelSelector"] = label_selector
+
+        request = self._client.build_request(
+            method=http.HTTPMethod.GET,
+            url="v3/projects",
+            params=params
+        )
+
+        response = await self._exec_request(request)
+
+        return RancherProjectList.model_validate_json(response.content).data
+
+    async def delete_project(self, project_id: str) -> None:
         request = self._client.build_request(
             method=http.HTTPMethod.DELETE,
             url=f"v3/projects/{project_id}"
         )
 
-        response = await self._exec_request(request)
-
-        return RancherProject.model_validate_json(response.content)
+        await self._exec_request(request)
 
     async def get_namespace(self, cluster_id: str, namespace_id: str) -> Namespace:
         request = self._client.build_request(
@@ -98,6 +115,28 @@ class RancherClient:
         response = await self._exec_request(request)
 
         return Namespace.model_validate_json(response.content)
+
+    async def list_namespaces(
+        self,
+        cluster_id: str,
+        label_selector: str | None = None,
+        project_id: str | None = None
+    ) -> list[Namespace]:
+        params = {}
+        if label_selector is not None:
+            params["labelSelector"] = label_selector
+        if project_id is not None:
+            params["projectId"] = project_id
+
+        request = self._client.build_request(
+            method=http.HTTPMethod.GET,
+            url=f"v3/clusters/{cluster_id}/namespaces",
+            params=params
+        )
+
+        response = await self._exec_request(request)
+
+        return NamespaceList.model_validate_json(response.content).data
 
     async def create_namespace(
         self,
@@ -122,15 +161,13 @@ class RancherClient:
 
         return Namespace.model_validate_json(response.content)
 
-    async def delete_namespace(self, cluster_id: str, namespace_id: str) -> Namespace:
+    async def delete_namespace(self, cluster_id: str, namespace_id: str) -> None:
         request = self._client.build_request(
             method=http.HTTPMethod.DELETE,
             url=f"v3/clusters/{cluster_id}/namespaces/{namespace_id}"
         )
 
-        response = await self._exec_request(request)
-
-        return Namespace.model_validate_json(response.content)
+        await self._exec_request(request)
 
     async def create_user(
         self,
@@ -156,6 +193,46 @@ class RancherClient:
         response = await self._exec_request(request)
 
         return User.model_validate_json(response.content)
+
+    async def list_users(self) -> list[User]:
+        request = self._client.build_request(
+            method=http.HTTPMethod.GET,
+            url="v3/users"
+        )
+
+        response = await self._exec_request(request)
+
+        return UserList.model_validate_json(response.content).data
+
+    async def delete_user(self, user_id: str) -> None:
+        request = self._client.build_request(
+            method=http.HTTPMethod.DELETE,
+            url=f"v3/users/{user_id}"
+        )
+
+        await self._exec_request(request)
+
+    async def list_project_role_template_bindings(
+        self,
+        project_id: str
+    ) -> list[ProjectRoleTemplateBinding]:
+        request = self._client.build_request(
+            method=http.HTTPMethod.GET,
+            url="v3/projectRoleTemplateBindings",
+            params={"projectId": project_id}
+        )
+
+        response = await self._exec_request(request)
+
+        return ProjectRoleTemplateBindingList.model_validate_json(response.content).data
+
+    async def delete_project_role_template_binding(self, binding_id: str) -> None:
+        request = self._client.build_request(
+            method=http.HTTPMethod.DELETE,
+            url=f"v3/projectRoleTemplateBindings/{binding_id}"
+        )
+
+        await self._exec_request(request)
 
     async def create_project_role_binding(
         self,

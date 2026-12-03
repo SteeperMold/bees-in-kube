@@ -1,15 +1,29 @@
 import asyncio
-import yaml
+import logging
+import re
 import secrets
 import string
 import uuid
+from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from datetime import UTC, datetime
+from functools import partial
+from http import HTTPStatus
+
+import yaml
 
 from clients.exceptions import RancherError
+from clients.models.binding import ProjectRoleTemplateBinding
+from clients.models.namespace import Namespace
+from clients.models.project import RancherProject
 from clients.rancher import RancherClient
-import logging
+from services.exceptions import SandboxNotFoundError
+
 logger = logging.getLogger(__name__)
+
+SANDBOX_ID_LABEL = "bees-in-kube/sandbox-id"
+PROJECT_MEMBER_ROLE = "project-member"
+
 
 @dataclass(frozen=True)
 class Sandbox:
@@ -29,12 +43,12 @@ class SandboxError(Exception):
 
 class SandboxService:
     def __init__(
-        self,
-        rancher: RancherClient,
-        external_endpoint: str | None = None,
-        cluster_id: str = "local",
-        namespace_timeout: float = 120.0,
-        poll_interval: float = 2.0,
+            self,
+            rancher: RancherClient,
+            external_endpoint: str | None = None,
+            cluster_id: str = "local",
+            namespace_timeout: float = 120.0,
+            poll_interval: float = 2.0,
     ) -> None:
         self._rancher = rancher
         self._endpoint = external_endpoint.rstrip("/") if external_endpoint else None
@@ -60,6 +74,122 @@ class SandboxService:
             cluster["cluster"]["server"] = endpoint
 
         return yaml.safe_dump(data, sort_keys=False), endpoint
+
+    async def delete_sandbox(self, sandbox_id: str) -> None:
+        label_selector = f"{SANDBOX_ID_LABEL}={sandbox_id}"
+
+        project = await self._find_project(sandbox_id, label_selector)
+        namespaces = await self._find_namespaces(sandbox_id, project.id, label_selector)
+        bindings = await self._find_bindings(project.id)
+        user_id = await self._find_user_id(project.name, bindings)
+
+        for binding in bindings:
+            await self._delete_resource(
+                sandbox_id,
+                "project role binding",
+                partial(self._rancher.delete_project_role_template_binding, binding.id),
+            )
+
+        for namespace in namespaces:
+            await self._delete_resource(
+                sandbox_id,
+                "namespace",
+                partial(self._rancher.delete_namespace, self._cluster_id, namespace.id),
+            )
+
+        if user_id is not None:
+            await self._delete_resource(
+                sandbox_id,
+                "user",
+                partial(self._rancher.delete_user, user_id),
+            )
+
+        await self._delete_resource(
+            sandbox_id,
+            "project",
+            partial(self._rancher.delete_project, project.id),
+        )
+
+    async def _find_project(
+            self,
+            sandbox_id: str,
+            label_selector: str,
+    ) -> RancherProject:
+        projects = await self._rancher.list_projects(self._cluster_id, label_selector)
+        project = next(
+            (item for item in projects if item.labels.get(SANDBOX_ID_LABEL) == sandbox_id),
+            None,
+        )
+
+        if project is None:
+            raise SandboxNotFoundError(sandbox_id)
+
+        return project
+
+    async def _find_namespaces(
+            self,
+            sandbox_id: str,
+            project_id: str,
+            label_selector: str,
+    ) -> list[Namespace]:
+        labeled = await self._rancher.list_namespaces(self._cluster_id, label_selector)
+        project_namespaces = await self._rancher.list_namespaces(
+            self._cluster_id,
+            project_id=project_id,
+        )
+
+        found = {
+            namespace.id: namespace
+            for namespace in labeled
+            if namespace.labels.get(SANDBOX_ID_LABEL) == sandbox_id
+               and namespace.project_id == project_id
+        }
+        # Даже если метка на namespace потерялась, проект уже проверен по label.
+        for namespace in project_namespaces:
+            if namespace.project_id == project_id:
+                found.setdefault(namespace.id, namespace)
+
+        return list(found.values())
+
+    async def _find_bindings(self, project_id: str) -> list[ProjectRoleTemplateBinding]:
+        bindings = await self._rancher.list_project_role_template_bindings(project_id)
+        return [item for item in bindings if item.project_id == project_id]
+
+    @staticmethod
+    def _user_id_from_binding(binding: ProjectRoleTemplateBinding) -> str | None:
+        if binding.user_id:
+            return binding.user_id
+
+        # В некоторых версиях Rancher пользователь приходит как local://u-xxxxx.
+        if binding.user_principal_id and "://" in binding.user_principal_id:
+            return binding.user_principal_id.split("://", 1)[1]
+
+        return None
+
+    async def _find_user_id(
+            self,
+            username: str,
+            bindings: list[ProjectRoleTemplateBinding],
+    ) -> str | None:
+        users = await self._rancher.list_users()
+        user = next((item for item in users if item.username == username), None)
+        if user is None:
+            return None
+
+        bound_user_ids = {
+            user_id
+            for binding in bindings
+            if binding.role_template_id == PROJECT_MEMBER_ROLE
+               and (user_id := self._user_id_from_binding(binding)) is not None
+        }
+        if bound_user_ids and user.id not in bound_user_ids:
+            logger.warning(
+                "Sandbox user %s is not bound to the project, skipping user deletion",
+                username,
+            )
+            return None
+
+        return user.id
 
     async def create_sandbox(self) -> Sandbox:
         short_id = uuid.uuid4().hex[:8]
@@ -129,23 +259,23 @@ class SandboxService:
                 kubeconfig=config,
                 created_at=created_at,
             )
-        
+
         except RancherError as error:
             logger.error("Rancher error: %s (status=%s)", error, error.status_code)
             if error.status_code == 409:
                 raise SandboxError("Ресурс песочницы уже существует", 409) from error
-            
+
             if error.status_code == 422:
                 raise SandboxError("Rancher отклонил параметры создания песочницы", 422) from error
-            
+
             if error.status_code in {400, 401, 403, 404}:
                 raise SandboxError("Rancher не смог создать песочницу", 502) from error
-            
+
             raise SandboxError("Rancher временно недоступен", 503) from error
-        
+
         except SandboxError:
             raise
-        
+
         except Exception as error:
             logger.exception("Sandbox creation failed")
             raise SandboxError("Не удалось создать песочницу") from error
@@ -160,16 +290,62 @@ class SandboxService:
 
             if namespace.state == "active" and namespace.transitioning == "no":
                 return
-            
+
             if namespace.transitioning == "error" or namespace.state == "removing":
                 raise SandboxError("Rancher не смог подготовить namespace", 503)
-            
+
             await asyncio.sleep(self._poll_interval)
 
         raise SandboxError("Истекло время ожидания готовности namespace", 503)
 
     @staticmethod
+    async def _delete_resource(
+            sandbox_id: str,
+            resource: str,
+            delete: Callable[[], Awaitable[None]],
+    ) -> None:
+        try:
+            await delete()
+        except RancherError as exc:
+            if exc.status_code == HTTPStatus.NOT_FOUND:
+                logger.info("Sandbox %s: %s already deleted", sandbox_id, resource)
+                return
+
+            logger.warning(
+                "Sandbox %s: failed to delete %s (Rancher status %s)",
+                sandbox_id,
+                resource,
+                exc.status_code,
+            )
+            raise
+
+    @staticmethod
+    def _replace_server(config: str, endpoint: str) -> str:
+        server_line = f"    server: {endpoint}"
+
+        updated, count = re.subn(
+            r"(?m)^\s*server:\s*\S+\s*$",
+            server_line,
+            config,
+            count=1,
+        )
+
+        if count != 1:
+            raise SandboxError("Rancher вернул некорректный kubeconfig")
+
+        return updated
+
+    @staticmethod
+    def _extract_server(config: str) -> str:
+        match = re.search(r"(?m)^[ \t]*server:[ \t]*\"?([^\s\"]+)\"?", config)
+
+        if match is None:
+            raise SandboxError("Rancher вернул некорректный kubeconfig")
+
+        return match.group(1)
+
+    @staticmethod
     def _generate_password() -> str:
         alphabet = string.ascii_letters + string.digits + "-_!@"
-        
+
         return "".join(secrets.choice(alphabet) for _ in range(32))

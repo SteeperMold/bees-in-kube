@@ -1,0 +1,23 @@
+name: CI
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  backend:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Run Ruff
+        run: >-
+          docker compose --profile test run --rm --build backend-tests
+          ruff check src tests
+
+      - name: Run pytest
+        run: >-
+          docker compose --profile test run --rm --build backend-tests
+          pytest
