@@ -41,6 +41,15 @@ class SandboxError(Exception):
         self.status_code = status_code
 
 
+@dataclass
+class _CreatedResources:
+
+    project_id: str | None = None
+    namespace_id: str | None = None
+    user_id: str | None = None
+    binding_id: str | None = None
+
+
 class SandboxService:
     def __init__(
             self,
@@ -207,8 +216,7 @@ class SandboxService:
 
         password = self._generate_password()
 
-        project_id: str | None = None
-        namespace_id: str | None = None
+        created = _CreatedResources()
 
         try:
             project = await self._rancher.create_project(
@@ -218,17 +226,17 @@ class SandboxService:
                 labels=labels,
             )
 
-            project_id = project.id
+            created.project_id = project.id
 
             namespace = await self._rancher.create_namespace(
                 cluster_id=self._cluster_id,
                 name=resource_name,
-                project_id=project_id,
+                project_id=project.id,
                 labels=labels,
             )
 
-            namespace_id = namespace.id
-            await self._wait_for_namespace(namespace_id)
+            created.namespace_id = namespace.id
+            await self._wait_for_namespace(namespace.id)
 
             user = await self._rancher.create_user(
                 username=resource_name,
@@ -237,11 +245,15 @@ class SandboxService:
                 enabled=True,
             )
 
-            await self._rancher.create_project_role_binding(
-                project_id=project_id,
+            created.user_id = user.id
+
+            binding = await self._rancher.create_project_role_binding(
+                project_id=project.id,
                 user_id=user.id,
                 role_template_id="project-member",
             )
+
+            created.binding_id = binding.id
 
             user_token = await self._rancher.login(resource_name, password)
 
@@ -260,25 +272,92 @@ class SandboxService:
                 created_at=created_at,
             )
 
-        except RancherError as error:
-            logger.error("Rancher error: %s (status=%s)", error, error.status_code)
-            if error.status_code == 409:
-                raise SandboxError("Ресурс песочницы уже существует", 409) from error
-
-            if error.status_code == 422:
-                raise SandboxError("Rancher отклонил параметры создания песочницы", 422) from error
-
-            if error.status_code in {400, 401, 403, 404}:
-                raise SandboxError("Rancher не смог создать песочницу", 502) from error
-
-            raise SandboxError("Rancher временно недоступен", 503) from error
-
-        except SandboxError:
+        except asyncio.CancelledError:
+            # Клиент отключился / запрос отменён: убираем за собой и пробрасываем отмену.
+            # shield — чтобы повторная отмена не оборвала cleanup на полпути.
+            await asyncio.shield(self._cleanup_created(sandbox_id, created))
             raise
 
         except Exception as error:
-            logger.exception("Sandbox creation failed")
-            raise SandboxError("Не удалось создать песочницу") from error
+            if isinstance(error, SandboxError):
+                logger.error("Sandbox %s creation failed: %s", sandbox_id, error)
+            else:
+                logger.exception("Sandbox %s creation failed", sandbox_id)
+
+            # Cleanup никогда не бросает исключений, исходная ошибка не теряется.
+            await self._cleanup_created(sandbox_id, created)
+
+            if isinstance(error, SandboxError):
+                raise
+
+            raise self._to_sandbox_error(error) from error
+
+    @staticmethod
+    def _to_sandbox_error(error: Exception) -> SandboxError:
+        """Безопасное для клиента представление ошибки (без деталей Rancher)."""
+        if isinstance(error, RancherError):
+            if error.status_code == 409:
+                return SandboxError("Ресурс песочницы уже существует", 409)
+
+            if error.status_code == 422:
+                return SandboxError("Rancher отклонил параметры создания песочницы", 422)
+
+            if error.status_code in {400, 401, 403, 404}:
+                return SandboxError("Rancher не смог создать песочницу", 502)
+
+            return SandboxError("Rancher временно недоступен", 503)
+
+        return SandboxError("Не удалось создать песочницу")
+
+    async def _cleanup_created(
+            self,
+            sandbox_id: str,
+            created: _CreatedResources,
+    ) -> None:
+        steps: list[tuple[str, Callable[[], Awaitable[None]]]] = []
+
+        if created.binding_id is not None:
+            steps.append((
+                "project role binding",
+                partial(
+                    self._rancher.delete_project_role_template_binding,
+                    created.binding_id,
+                ),
+            ))
+
+        if created.namespace_id is not None:
+            steps.append((
+                "namespace",
+                partial(
+                    self._rancher.delete_namespace,
+                    self._cluster_id,
+                    created.namespace_id,
+                ),
+            ))
+
+        if created.user_id is not None:
+            steps.append((
+                "user",
+                partial(self._rancher.delete_user, created.user_id),
+            ))
+
+        if created.project_id is not None:
+            steps.append((
+                "project",
+                partial(self._rancher.delete_project, created.project_id),
+            ))
+
+        for resource, delete in steps:
+            try:
+                await self._delete_resource(sandbox_id, resource, delete)
+            except RancherError:
+                pass
+            except Exception:
+                logger.exception(
+                    "Sandbox %s: unexpected error while cleaning up %s",
+                    sandbox_id,
+                    resource,
+                )
 
     async def _wait_for_namespace(self, namespace_id: str) -> None:
         loop = asyncio.get_running_loop()
@@ -318,31 +397,6 @@ class SandboxService:
                 exc.status_code,
             )
             raise
-
-    @staticmethod
-    def _replace_server(config: str, endpoint: str) -> str:
-        server_line = f"    server: {endpoint}"
-
-        updated, count = re.subn(
-            r"(?m)^\s*server:\s*\S+\s*$",
-            server_line,
-            config,
-            count=1,
-        )
-
-        if count != 1:
-            raise SandboxError("Rancher вернул некорректный kubeconfig")
-
-        return updated
-
-    @staticmethod
-    def _extract_server(config: str) -> str:
-        match = re.search(r"(?m)^[ \t]*server:[ \t]*\"?([^\s\"]+)\"?", config)
-
-        if match is None:
-            raise SandboxError("Rancher вернул некорректный kubeconfig")
-
-        return match.group(1)
 
     @staticmethod
     def _generate_password() -> str:
