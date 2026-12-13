@@ -5,9 +5,10 @@
 (песочницу) для запуска своего приложения.
 
 > [!IMPORTANT]
-> Репозиторий находится в начале реализации. Сейчас в нём есть запуск Rancher
-> в Docker и каркас бэкенда на FastAPI. Сервисы `portal`, `rancher-init`, API
-> песочниц и фронтенд ещё не реализованы. Команды и адреса ниже описывают
+> Репозиторий находится в активной разработке. Бэкенд уже умеет создавать и
+> удалять песочницы через Rancher API, регистрировать пользователей и
+> проверять JWT. Фронтенд пока работает с демонстрационным in-memory
+> хранилищем и ещё не подключён к бэкенду. Команды и адреса ниже описывают
 > **целевое состояние MVP**; фактический прогресс — в разделе
 > [«Текущее состояние»](#текущее-состояние).
 
@@ -18,6 +19,7 @@
 - [Требования к хосту](#требования-к-хосту)
 - [Быстрый старт](#быстрый-старт)
 - [Адреса после запуска](#адреса-после-запуска)
+- [Аутентификация](#аутентификация)
 - [Использование песочницы](#использование-песочницы)
 - [Что такое песочница](#что-такое-песочница)
 - [Архитектура](#архитектура)
@@ -53,8 +55,7 @@ docker compose up --build
 
 ## Быстрый старт
 
-> Целевой сценарий MVP. Пока в `docker-compose.yaml` описан только Rancher,
-> поэтому сейчас команда поднимает только его.
+> Целевой сценарий MVP.
 
 ```bash
 docker compose up --build          # первый запуск занимает несколько минут (настройка Rancher)
@@ -86,6 +87,10 @@ curl -s -X POST http://localhost:8080/api/sandboxes
 переопределяется через `RANCHER_BOOTSTRAP_PASSWORD`). Браузер предупредит о
 самоподписанном сертификате — это ожидаемо.
 
+Администратор портала по умолчанию — `admin@example.com` /
+`change-me-admin`. Логин и пароль задаются через `ADMIN_EMAIL` и
+`ADMIN_PASSWORD` и предназначены только для локального запуска.
+
 Полный сброс:
 
 ```bash
@@ -100,7 +105,55 @@ docker compose down -v
 | Что | Адрес |
 | --- | --- |
 | Портал | <http://localhost:8080> |
+| Backend API (Swagger) | <http://localhost:8000/docs> |
 | UI Rancher (для исследования и отладки) | <https://localhost:8443> |
+
+## Аутентификация
+
+В системе три вида пользователей:
+
+| Роль | Как появляется | Права |
+| --- | --- | --- |
+| Анонимный | Не передаёт JWT | Создавать песочницы |
+| `user` | Регистрация или вход | Создавать песочницы и удалять свои |
+| `admin` | Единственный администратор из env | Создавать и удалять любые песочницы |
+
+Регистрация и вход возвращают пару JWT-токенов:
+
+```bash
+curl -s -X POST http://localhost:8000/api/v1/auth/signup \
+  -H 'Content-Type: application/json' \
+  -d '{"email":"user@example.com","password":"StrongPassword123","name":"John"}'
+
+curl -s -X POST http://localhost:8000/api/v1/auth/login \
+  -H 'Content-Type: application/json' \
+  -d '{"email":"user@example.com","password":"StrongPassword123"}'
+```
+
+Ответ:
+
+```json
+{
+  "user": {"id": "...", "email": "user@example.com", "name": "John", "role": "user"},
+  "accessToken": "eyJhbGciOi...",
+  "refreshToken": "eyJhbGciOi..."
+}
+```
+
+Access-токен передаётся в защищённые эндпоинты:
+
+```http
+Authorization: Bearer <accessToken>
+```
+
+Пароли пользователей хранятся в PostgreSQL в виде Argon2-хеша. Администратор
+не хранится в БД: его учётные данные задаются переменными `ADMIN_EMAIL`,
+`ADMIN_PASSWORD` и `ADMIN_NAME`. Значения по умолчанию предназначены только
+для локальной разработки. Refresh-токен возвращается, но эндпоинта его
+обновления пока нет.
+
+Подробности — в [`backend/README.md`](backend/README.md) и
+[ADR 0003](docs/decisions/0003-auth-and-users.md).
 
 ## Использование песочницы
 
@@ -142,7 +195,8 @@ Docker непрактично. Поэтому в MVP песочница — эт
 | Сервис | Назначение | Порт на хосте |
 | --- | --- | --- |
 | `portal` | nginx: раздаёт собранный фронтенд и проксирует `/api` в бэкенд | 8080 |
-| `backend` | API портала; единственный компонент, который обращается к Rancher | не публикуется |
+| `backend` | API портала; единственный компонент, который обращается к Rancher | 8000 |
+| `postgres` | PostgreSQL: пользователи портала и хеши паролей | не публикуется |
 | `rancher` | Rancher со встроенным кластером `local`; данные в именованном volume | 8443 |
 | `rancher-init` | Одноразовый контейнер: ждёт Rancher, выполняет первичную настройку, выпускает API-токен для бэкенда | — |
 
@@ -150,6 +204,7 @@ Docker непрактично. Поэтому в MVP песочница — эт
 flowchart LR
     U[Браузер] -->|http://localhost:8080| P[portal<br/>nginx + фронтенд]
     P -->|/api| B[backend]
+    B -->|SQL| DB[(postgres)]
     B -->|Rancher API| R[rancher<br/>кластер local]
     I[rancher-init] -->|первичная настройка| R
     I -->|API-токен через общий volume| B
@@ -181,14 +236,14 @@ sequenceDiagram
    включая первичную настройку Rancher.
 3. **Создание песочницы в бэкенде**: проект, namespace, пользователь, права,
    kubeconfig.
-4. **Фронтенд**: страница с кнопкой «Create sandbox».
-5. **Выдача результата**: endpoint, токен и kubeconfig для скачивания.
+4. **Пользователи и права**: регистрация, JWT, роли аноним/пользователь/админ,
+   удаление только своих или любых песочниц.
+5. **Фронтенд**: страница с кнопкой «Create sandbox».
+6. **Выдача результата**: endpoint, токен и kubeconfig для скачивания.
 
 ### Вне рамок MVP
 
-- аутентификация пользователей портала;
 - сложный интерфейс;
-- база данных (состояние песочниц хранится в самом Rancher в виде меток);
 - удаление по TTL, квоты, дополнительные модули.
 
 ### Возможные следующие шаги
@@ -197,7 +252,7 @@ sequenceDiagram
 - удаление песочниц и автоматическая очистка по сроку жизни;
 - отдельный k3s-кластер в соседнем контейнере, импортированный в Rancher,
   чтобы отделить управление от пользовательских нагрузок;
-- аутентификация пользователей портала.
+- обновление access-токена по refresh-токену и отзыв токенов.
 
 ## Документация
 
@@ -213,16 +268,14 @@ sequenceDiagram
 
 ## Тесты
 
-Команды ниже описывают целевое состояние: профили `test` в `docker-compose.yaml`
-появятся вместе с сервисами `backend-tests` и `frontend-tests`.
-
 ```bash
-docker compose --profile test run --rm --build backend-tests    # ruff + pytest (Rancher замокан через respx)
+docker compose --profile test run --rm --build backend-tests    # ruff + pytest
 docker compose --profile test run --rm --build frontend-tests   # eslint + prettier + tsc + vitest
-
-# end-to-end smoke-тест против запущенного стека
-docker compose --profile test run --rm --build -e E2E_PORTAL_URL=http://portal backend-tests pytest tests/e2e
 ```
+
+Тесты бэкенда не требуют запущенных Rancher и PostgreSQL: используется
+in-memory SQLite, а Rancher-сервис подменяется тестовым двойником. E2E
+smoke-тест против работающего стека пока не реализован.
 
 ## Решение проблем
 
@@ -236,27 +289,13 @@ docker compose --profile test run --rm --build -e E2E_PORTAL_URL=http://portal b
 
 ## Структура репозитория
 
-Текущая структура:
-
 ```text
 .
-├── backend/              # каркас API на FastAPI (src-layout)
-├── Rancher_init/         # вспомогательные материалы для запуска Rancher
+├── backend/              # FastAPI: API, auth, клиент Rancher, тесты
+├── frontend/             # Nuxt: интерфейс портала (пока с demo-хранилищем)
+├── rancher_init/         # одноразовая настройка Rancher и выпуск токена
 ├── docs/                 # исследование, ADR и карточка кейса
-├── docker-compose.yaml   # пока описывает только Rancher
-└── .env.example          # переопределяемые настройки
-```
-
-Целевая структура MVP:
-
-```text
-.
-├── backend/              # FastAPI: API портала и клиент Rancher
-├── frontend/             # SPA с кнопкой «Create sandbox»
-├── portal/               # nginx: статика фронтенда и прокси /api
-├── rancher-init/         # одноразовая настройка Rancher и выпуск токена
-├── docs/                 # документация проекта
-├── docker-compose.yaml   # все сервисы, healthcheck'и и профиль test
+├── docker-compose.yaml   # Rancher, PostgreSQL, backend, frontend, тестовые профили
 └── .env.example          # значения по умолчанию и переопределения
 ```
 
@@ -264,12 +303,15 @@ docker compose --profile test run --rm --build -e E2E_PORTAL_URL=http://portal b
 
 | Компонент | Статус |
 | --- | --- |
-| `docker-compose.yaml` с Rancher | ✅ есть (только Rancher) |
-| Каркас бэкенда FastAPI | ✅ есть (`backend/`) |
-| `rancher-init` | ⏳ не реализован |
-| API создания песочниц | ⏳ не реализовано |
-| Фронтенд и `portal` | ⏳ не реализованы |
-| Профиль `test` и e2e | ⏳ не реализованы |
+| `docker-compose.yaml` с Rancher и PostgreSQL | ✅ есть |
+| Бэкенд FastAPI: песочницы | ✅ создание и удаление |
+| Регистрация, вход, JWT и роли | ✅ есть |
+| Пользователи в PostgreSQL | ✅ есть |
+| `rancher-init` | ✅ есть |
+| Фронтенд | 🚧 есть UI, но работает с demo-хранилищем |
+| Интеграция фронтенда с бэкендом | ⏳ не реализована |
+| `portal` (nginx) | ⏳ не реализован |
+| Профиль `test` | ✅ backend и frontend; e2e — ⏳ |
 | Документация | ✅ этот README, `docs/`, `AGENTS.md` |
 
 ## Лицензия

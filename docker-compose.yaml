@@ -1,4 +1,20 @@
 services:
+  postgres:
+    image: postgres:17-alpine
+    container_name: postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-bees}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-bees-local-dev}
+      POSTGRES_DB: ${POSTGRES_DB:-bees}
+    volumes:
+      - postgres-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U \"$${POSTGRES_USER}\" -d \"$${POSTGRES_DB}\""]
+      interval: 5s
+      timeout: 5s
+      retries: 12
+
   rancher:
     image: rancher/rancher:v2.15.3
     container_name: rancher
@@ -36,12 +52,20 @@ services:
     build:
       context: ./backend
       dockerfile: Dockerfile
+      target: runtime
     container_name: backend
     restart: unless-stopped
     environment:
       RANCHER_BASE_URL: https://rancher
       RANCHER_PORT: ${RANCHER_PORT:-8443}
       RANCHER_API_TOKEN_FILE: /shared/rancher_token.txt
+      DATABASE_URL: "postgresql+asyncpg://${POSTGRES_USER:-bees}:${POSTGRES_PASSWORD:-bees-local-dev}@postgres:5432/${POSTGRES_DB:-bees}"
+      JWT_SECRET: ${JWT_SECRET:-local-dev-only-jwt-secret-change-me-before-production}
+      ACCESS_TOKEN_TTL_MINUTES: ${ACCESS_TOKEN_TTL_MINUTES:-30}
+      REFRESH_TOKEN_TTL_DAYS: ${REFRESH_TOKEN_TTL_DAYS:-30}
+      ADMIN_EMAIL: ${ADMIN_EMAIL:-admin@example.com}
+      ADMIN_PASSWORD: ${ADMIN_PASSWORD:-change-me-admin}
+      ADMIN_NAME: ${ADMIN_NAME:-Administrator}
     ports:
       - "8000:8000"
     env_file:
@@ -49,6 +73,8 @@ services:
     volumes:
       - rancher_token:/shared:ro
     depends_on:
+      postgres:
+        condition: service_healthy
       rancher-init:
         condition: service_completed_successfully
 
@@ -69,6 +95,22 @@ services:
       - test
     command: ["sh", "-c", "npm run lint && npm run format:check && npm run typecheck && npm run test"]
 
+  backend-tests:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+      target: test
+    profiles:
+      - test
+    environment:
+      DATABASE_URL: "sqlite+aiosqlite:///:memory:"
+      JWT_SECRET: test-only-jwt-secret-with-at-least-32-characters
+      ADMIN_EMAIL: admin@example.com
+      ADMIN_PASSWORD: test-admin-password
+      ADMIN_NAME: Test Admin
+    command: ["sh", "-c", "ruff check src tests && ruff format --check src tests && pytest -q"]
+
 volumes:
   rancher-data:
   rancher_token:
+  postgres-data:
