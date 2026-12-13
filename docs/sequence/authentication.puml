@@ -1,0 +1,41 @@
+@startuml
+title Регистрация, вход и проверка access-токена
+skinparam shadowing false
+autonumber
+
+actor "Пользователь" as User
+participant "Backend\n(FastAPI)" as BE
+database "PostgreSQL" as DB
+
+== Регистрация ==
+
+User -> BE: POST /api/v1/auth/signup\n{email, password, name}
+BE -> BE: нормализация email,\nArgon2-хеш пароля
+BE -> DB: INSERT users (role=user)
+DB --> BE: ok
+BE --> User: 201 {user, accessToken, refreshToken}
+
+== Вход ==
+
+User -> BE: POST /api/v1/auth/login\n{email, password}
+BE -> DB: SELECT user by email
+DB --> BE: user + password_hash
+BE -> BE: проверка Argon2
+BE --> User: 200 {user, accessToken, refreshToken}
+note right of BE
+  Для администратора пароль проверяется
+  по ADMIN_EMAIL и ADMIN_PASSWORD из env.
+end note
+
+== Проверка access-токена ==
+
+User -> BE: защищённый запрос\nAuthorization: Bearer <accessToken>
+BE -> BE: decode JWT: подпись, exp, type=access
+BE -> DB: SELECT user by sub
+DB --> BE: user
+BE --> User: запрос продолжается
+note right of BE
+  Для роли admin запись в БД не требуется.
+end note
+
+@enduml

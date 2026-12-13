@@ -1,0 +1,40 @@
+@startuml
+title Удаление песочницы и очистка ресурсов
+skinparam shadowing false
+autonumber
+
+actor "Пользователь" as User
+participant "Backend\n(FastAPI)" as BE
+database "PostgreSQL" as DB
+participant "Rancher API" as Rancher
+
+User -> BE: DELETE /api/v1/sandboxes/{id}\nAuthorization: Bearer <accessToken>
+
+BE -> BE: decode JWT, type=access
+BE -> DB: SELECT user by sub
+DB --> BE: user
+
+BE -> Rancher: GET /v3/projects\n?clusterId=local&labelSelector=bees-in-kube/sandbox-id={id}
+Rancher --> BE: project
+note right of BE
+  Backend проверяет, что пользователь —
+  администратор или владелец песочницы.
+end note
+
+BE -> Rancher: GET /v3/clusters/local/namespaces\n?labelSelector=...&projectId=...
+Rancher --> BE: namespaces
+
+BE -> Rancher: GET /v3/projectRoleTemplateBindings?projectId=...
+Rancher --> BE: bindings
+
+BE -> Rancher: GET /v3/users
+Rancher --> BE: users
+
+BE -> Rancher: DELETE projectRoleTemplateBindings/{binding}
+BE -> Rancher: DELETE clusters/local/namespaces/{namespace}
+BE -> Rancher: DELETE users/{sandbox-user}
+BE -> Rancher: DELETE projects/{project}
+
+BE --> User: 204 No Content
+
+@enduml

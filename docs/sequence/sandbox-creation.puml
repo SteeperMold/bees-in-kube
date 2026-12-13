@@ -1,0 +1,55 @@
+@startuml
+title Создание песочницы и выдача kubeconfig
+skinparam shadowing false
+autonumber
+
+actor "Пользователь" as User
+participant "Backend\n(FastAPI)" as BE
+database "PostgreSQL" as DB
+participant "Rancher API" as Rancher
+participant "kubectl" as Kubectl
+
+User -> BE: POST /api/v1/sandboxes\nAuthorization: Bearer <accessToken>
+
+BE -> BE: decode JWT, type=access
+BE -> DB: SELECT user by sub
+DB --> BE: user
+
+BE -> BE: SandboxService.create_sandbox(owner)\nметки owner-id / owner-role
+
+BE -> Rancher: POST /v3/projects\n(clusterId=local, метки песочницы)
+Rancher --> BE: project
+
+BE -> Rancher: POST /v3/clusters/local/namespaces\n(projectId, метки)
+Rancher --> BE: namespace
+
+loop пока namespace не active
+  BE -> Rancher: GET /v3/clusters/local/namespaces/{id}
+  Rancher --> BE: state, transitioning
+end
+
+BE -> Rancher: POST /v3/users\n(пользователь песочницы)
+Rancher --> BE: sandbox user
+
+BE -> Rancher: POST /v3/projectroletemplatebindings\n(project-member)
+Rancher --> BE: binding
+
+BE -> Rancher: POST /v3-public/localProviders/local?action=login\n(username, password)
+Rancher --> BE: user token
+
+BE -> Rancher: POST /v3/clusters/local?action=generateKubeconfig\nBearer <user token>
+Rancher --> BE: kubeconfig
+
+BE -> BE: подмена endpoint на RANCHER_PUBLIC_URL\n(если задан)
+BE --> User: 201 {id, namespace, endpoint, kubeconfig, ...}
+
+note over User, BE
+  Анонимный пользователь создаёт песочницу
+  без access-токена.
+end note
+
+User -> Kubectl: сохраняет kubeconfig
+Kubectl -> Rancher: Kubernetes API\n/k8s/clusters/local
+Rancher --> Kubectl: доступ только к namespace песочницы
+
+@enduml

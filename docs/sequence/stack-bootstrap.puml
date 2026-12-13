@@ -1,0 +1,34 @@
+@startuml
+title Запуск стека: bootstrap Rancher и старт backend
+skinparam shadowing false
+autonumber
+
+participant "rancher-init" as Init
+participant "Rancher API" as Rancher
+participant "Общий volume\nrancher_token" as Volume
+participant "Backend\n(FastAPI)" as BE
+database "PostgreSQL" as DB
+
+Init -> Rancher: GET /ping\nGET /v3-public/localProviders/local
+Rancher --> Init: pong / API готов
+
+Init -> Rancher: POST /v3-public/localProviders/local?action=login\n(admin, bootstrap-пароль)
+Rancher --> Init: session token
+
+Init -> Rancher: POST /v3/users?action=changepassword
+Init -> Rancher: PUT /v3/settings/server-url\nPUT /v3/settings/telemetry-opt
+Init -> Rancher: POST /v3/tokens\n(backend-service-token, ttl=0)
+Rancher --> Init: API token
+
+Init -> Volume: запись rancher_token.txt
+
+BE -> Volume: чтение API-токена при старте
+BE -> DB: Base.metadata.create_all\n(таблица users)
+DB --> BE: схема готова
+
+note over Init, BE
+  Backend стартует после успешного завершения rancher-init
+  и готовности PostgreSQL.
+end note
+
+@enduml

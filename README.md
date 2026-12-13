@@ -264,6 +264,10 @@ sequenceDiagram
 - [`docs/decisions/0002-bootstrap-and-tls.md`](docs/decisions/0002-bootstrap-and-tls.md)
   — автоматическая настройка Rancher, работа с токеном и доверие TLS.
 - [`docs/case.md`](docs/case.md) — карточка кейса для студентов.
+- [`docs/bpmn/README.md`](docs/bpmn/README.md) — BPMN-диаграммы
+  бизнес-процессов создания и удаления песочниц с ролями пользователей.
+- [`docs/sequence/README.md`](docs/sequence/README.md) — sequence-диаграммы
+  обращений между сервисами: запуск, аутентификация, создание и удаление.
 - [`AGENTS.md`](AGENTS.md) — правила архитектуры и соглашения для участников.
 
 ## Тесты
