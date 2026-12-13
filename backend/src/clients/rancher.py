@@ -3,6 +3,7 @@ import http
 import httpx
 
 from clients.exceptions import RancherError
+from clients.models.auth import LoginRequest, LoginResponse
 from clients.models.binding import (
     ProjectRoleTemplateBinding,
     ProjectRoleTemplateBindingCreate,
@@ -12,16 +13,11 @@ from clients.models.kubeconfig import Kubeconfig
 from clients.models.namespace import Namespace, NamespaceCreate, NamespaceList
 from clients.models.project import RancherProject, RancherProjectCreate, RancherProjectList
 from clients.models.user import User, UserCreate, UserList
-from clients.models.auth import LoginRequest, LoginResponse
 
 
 class RancherClient:
     def __init__(
-        self,
-        base_url: str,
-        api_token: str,
-        timeout: float = 10.0,
-        verify_ssl: bool = True
+        self, base_url: str, api_token: str, timeout: float = 10.0, verify_ssl: bool = True
     ) -> None:
         self._client = httpx.AsyncClient(
             base_url=base_url.rstrip("/"),
@@ -61,19 +57,14 @@ class RancherClient:
         cluster_id: str,
         name: str,
         description: str | None = None,
-        labels: dict[str, str] | None = None
+        labels: dict[str, str] | None = None,
     ) -> RancherProject:
         payload = RancherProjectCreate(
-            cluster_id=cluster_id,
-            name=name,
-            description=description,
-            labels=labels or {}
+            cluster_id=cluster_id, name=name, description=description, labels=labels or {}
         )
 
         request = self._client.build_request(
-            method=http.HTTPMethod.POST,
-            url="v3/projects",
-            json=payload.model_dump(by_alias=True)
+            method=http.HTTPMethod.POST, url="v3/projects", json=payload.model_dump(by_alias=True)
         )
 
         response = await self._exec_request(request)
@@ -81,18 +72,14 @@ class RancherClient:
         return RancherProject.model_validate_json(response.content)
 
     async def list_projects(
-        self,
-        cluster_id: str,
-        label_selector: str | None = None
+        self, cluster_id: str, label_selector: str | None = None
     ) -> list[RancherProject]:
         params = {"clusterId": cluster_id}
         if label_selector is not None:
             params["labelSelector"] = label_selector
 
         request = self._client.build_request(
-            method=http.HTTPMethod.GET,
-            url="v3/projects",
-            params=params
+            method=http.HTTPMethod.GET, url="v3/projects", params=params
         )
 
         response = await self._exec_request(request)
@@ -101,16 +88,14 @@ class RancherClient:
 
     async def delete_project(self, project_id: str) -> None:
         request = self._client.build_request(
-            method=http.HTTPMethod.DELETE,
-            url=f"v3/projects/{project_id}"
+            method=http.HTTPMethod.DELETE, url=f"v3/projects/{project_id}"
         )
 
         await self._exec_request(request)
 
     async def get_namespace(self, cluster_id: str, namespace_id: str) -> Namespace:
         request = self._client.build_request(
-            method="GET",
-            url=f"v3/clusters/{cluster_id}/namespaces/{namespace_id}"
+            method="GET", url=f"v3/clusters/{cluster_id}/namespaces/{namespace_id}"
         )
 
         response = await self._exec_request(request)
@@ -118,10 +103,7 @@ class RancherClient:
         return Namespace.model_validate_json(response.content)
 
     async def list_namespaces(
-        self,
-        cluster_id: str,
-        label_selector: str | None = None,
-        project_id: str | None = None
+        self, cluster_id: str, label_selector: str | None = None, project_id: str | None = None
     ) -> list[Namespace]:
         params = {}
         if label_selector is not None:
@@ -130,9 +112,7 @@ class RancherClient:
             params["projectId"] = project_id
 
         request = self._client.build_request(
-            method=http.HTTPMethod.GET,
-            url=f"v3/clusters/{cluster_id}/namespaces",
-            params=params
+            method=http.HTTPMethod.GET, url=f"v3/clusters/{cluster_id}/namespaces", params=params
         )
 
         response = await self._exec_request(request)
@@ -140,22 +120,14 @@ class RancherClient:
         return NamespaceList.model_validate_json(response.content).data
 
     async def create_namespace(
-        self,
-        cluster_id: str,
-        name: str,
-        project_id: str,
-        labels: dict[str, str] | None = None
+        self, cluster_id: str, name: str, project_id: str, labels: dict[str, str] | None = None
     ) -> Namespace:
-        payload = NamespaceCreate(
-            project_id=project_id,
-            name=name,
-            labels=labels or {}
-        )
+        payload = NamespaceCreate(project_id=project_id, name=name, labels=labels or {})
 
         request = self._client.build_request(
             method=http.HTTPMethod.POST,
             url=f"v3/clusters/{cluster_id}/namespaces",
-            json=payload.model_dump(by_alias=True)
+            json=payload.model_dump(by_alias=True),
         )
 
         response = await self._exec_request(request)
@@ -164,31 +136,24 @@ class RancherClient:
 
     async def delete_namespace(self, cluster_id: str, namespace_id: str) -> None:
         request = self._client.build_request(
-            method=http.HTTPMethod.DELETE,
-            url=f"v3/clusters/{cluster_id}/namespaces/{namespace_id}"
+            method=http.HTTPMethod.DELETE, url=f"v3/clusters/{cluster_id}/namespaces/{namespace_id}"
         )
 
         await self._exec_request(request)
 
     async def create_user(
-        self,
-        username: str,
-        password: str,
-        must_change_password: bool,
-        enabled: bool
+        self, username: str, password: str, must_change_password: bool, enabled: bool
     ) -> User:
         payload = UserCreate(
             name=username,
             username=username,
             password=password,
             must_change_password=must_change_password,
-            enabled=enabled
+            enabled=enabled,
         )
 
         request = self._client.build_request(
-            method=http.HTTPMethod.POST,
-            url="/v3/users",
-            json=payload.model_dump(by_alias=True)
+            method=http.HTTPMethod.POST, url="/v3/users", json=payload.model_dump(by_alias=True)
         )
 
         response = await self._exec_request(request)
@@ -196,10 +161,7 @@ class RancherClient:
         return User.model_validate_json(response.content)
 
     async def list_users(self) -> list[User]:
-        request = self._client.build_request(
-            method=http.HTTPMethod.GET,
-            url="v3/users"
-        )
+        request = self._client.build_request(method=http.HTTPMethod.GET, url="v3/users")
 
         response = await self._exec_request(request)
 
@@ -207,20 +169,18 @@ class RancherClient:
 
     async def delete_user(self, user_id: str) -> None:
         request = self._client.build_request(
-            method=http.HTTPMethod.DELETE,
-            url=f"v3/users/{user_id}"
+            method=http.HTTPMethod.DELETE, url=f"v3/users/{user_id}"
         )
 
         await self._exec_request(request)
 
     async def list_project_role_template_bindings(
-        self,
-        project_id: str
+        self, project_id: str
     ) -> list[ProjectRoleTemplateBinding]:
         request = self._client.build_request(
             method=http.HTTPMethod.GET,
             url="v3/projectRoleTemplateBindings",
-            params={"projectId": project_id}
+            params={"projectId": project_id},
         )
 
         response = await self._exec_request(request)
@@ -229,8 +189,7 @@ class RancherClient:
 
     async def delete_project_role_template_binding(self, binding_id: str) -> None:
         request = self._client.build_request(
-            method=http.HTTPMethod.DELETE,
-            url=f"v3/projectRoleTemplateBindings/{binding_id}"
+            method=http.HTTPMethod.DELETE, url=f"v3/projectRoleTemplateBindings/{binding_id}"
         )
 
         await self._exec_request(request)
@@ -262,7 +221,7 @@ class RancherClient:
             method=http.HTTPMethod.POST,
             url=f"/v3/clusters/{cluster_id}",
             headers={"Accept": "application/json", "Authorization": f"Bearer {user_token}"},
-            params={"action": "generateKubeconfig"}
+            params={"action": "generateKubeconfig"},
         )
 
         response = await self._exec_request(request)

@@ -1,6 +1,5 @@
 import asyncio
 import logging
-import re
 import secrets
 import string
 import uuid
@@ -17,11 +16,15 @@ from clients.models.binding import ProjectRoleTemplateBinding
 from clients.models.namespace import Namespace
 from clients.models.project import RancherProject
 from clients.rancher import RancherClient
-from services.exceptions import SandboxNotFoundError
+from domain.user import User, UserRole
+from services.exceptions import SandboxAccessDeniedError, SandboxNotFoundError
 
 logger = logging.getLogger(__name__)
 
 SANDBOX_ID_LABEL = "bees-in-kube/sandbox-id"
+OWNER_ID_LABEL = "bees-in-kube/owner-id"
+OWNER_ROLE_LABEL = "bees-in-kube/owner-role"
+ANONYMOUS_OWNER_ID = "anonymous"
 PROJECT_MEMBER_ROLE = "project-member"
 
 
@@ -43,7 +46,6 @@ class SandboxError(Exception):
 
 @dataclass
 class _CreatedResources:
-
     project_id: str | None = None
     namespace_id: str | None = None
     user_id: str | None = None
@@ -52,12 +54,12 @@ class _CreatedResources:
 
 class SandboxService:
     def __init__(
-            self,
-            rancher: RancherClient,
-            external_endpoint: str | None = None,
-            cluster_id: str = "local",
-            namespace_timeout: float = 120.0,
-            poll_interval: float = 2.0,
+        self,
+        rancher: RancherClient,
+        external_endpoint: str | None = None,
+        cluster_id: str = "local",
+        namespace_timeout: float = 120.0,
+        poll_interval: float = 2.0,
     ) -> None:
         self._rancher = rancher
         self._endpoint = external_endpoint.rstrip("/") if external_endpoint else None
@@ -84,10 +86,11 @@ class SandboxService:
 
         return yaml.safe_dump(data, sort_keys=False), endpoint
 
-    async def delete_sandbox(self, sandbox_id: str) -> None:
+    async def delete_sandbox(self, sandbox_id: str, actor: User) -> None:
         label_selector = f"{SANDBOX_ID_LABEL}={sandbox_id}"
 
         project = await self._find_project(sandbox_id, label_selector)
+        self._ensure_can_delete(sandbox_id, project, actor)
         namespaces = await self._find_namespaces(sandbox_id, project.id, label_selector)
         bindings = await self._find_bindings(project.id)
         user_id = await self._find_user_id(project.name, bindings)
@@ -120,9 +123,9 @@ class SandboxService:
         )
 
     async def _find_project(
-            self,
-            sandbox_id: str,
-            label_selector: str,
+        self,
+        sandbox_id: str,
+        label_selector: str,
     ) -> RancherProject:
         projects = await self._rancher.list_projects(self._cluster_id, label_selector)
         project = next(
@@ -135,11 +138,19 @@ class SandboxService:
 
         return project
 
+    @staticmethod
+    def _ensure_can_delete(sandbox_id: str, project: RancherProject, actor: User) -> None:
+        if actor.role is UserRole.ADMIN:
+            return
+
+        if project.labels.get(OWNER_ID_LABEL) != actor.id:
+            raise SandboxAccessDeniedError(sandbox_id)
+
     async def _find_namespaces(
-            self,
-            sandbox_id: str,
-            project_id: str,
-            label_selector: str,
+        self,
+        sandbox_id: str,
+        project_id: str,
+        label_selector: str,
     ) -> list[Namespace]:
         labeled = await self._rancher.list_namespaces(self._cluster_id, label_selector)
         project_namespaces = await self._rancher.list_namespaces(
@@ -151,7 +162,7 @@ class SandboxService:
             namespace.id: namespace
             for namespace in labeled
             if namespace.labels.get(SANDBOX_ID_LABEL) == sandbox_id
-               and namespace.project_id == project_id
+            and namespace.project_id == project_id
         }
         # Даже если метка на namespace потерялась, проект уже проверен по label.
         for namespace in project_namespaces:
@@ -176,9 +187,9 @@ class SandboxService:
         return None
 
     async def _find_user_id(
-            self,
-            username: str,
-            bindings: list[ProjectRoleTemplateBinding],
+        self,
+        username: str,
+        bindings: list[ProjectRoleTemplateBinding],
     ) -> str | None:
         users = await self._rancher.list_users()
         user = next((item for item in users if item.username == username), None)
@@ -189,7 +200,7 @@ class SandboxService:
             user_id
             for binding in bindings
             if binding.role_template_id == PROJECT_MEMBER_ROLE
-               and (user_id := self._user_id_from_binding(binding)) is not None
+            and (user_id := self._user_id_from_binding(binding)) is not None
         }
         if bound_user_ids and user.id not in bound_user_ids:
             logger.warning(
@@ -200,7 +211,7 @@ class SandboxService:
 
         return user.id
 
-    async def create_sandbox(self) -> Sandbox:
+    async def create_sandbox(self, owner: User | None = None) -> Sandbox:
         short_id = uuid.uuid4().hex[:8]
 
         sandbox_id = f"sb-{short_id}"
@@ -212,6 +223,8 @@ class SandboxService:
             "bees-in-kube/sandbox-id": sandbox_id,
             "bees-in-kube/created-at": str(int(created_at.timestamp())),
             "bees-in-kube/owner": resource_name,
+            OWNER_ID_LABEL: owner.id if owner else ANONYMOUS_OWNER_ID,
+            OWNER_ROLE_LABEL: owner.role.value if owner else "anonymous",
         }
 
         password = self._generate_password()
@@ -257,9 +270,7 @@ class SandboxService:
 
             user_token = await self._rancher.login(resource_name, password)
 
-            kubeconfig = await self._rancher.generate_kubeconfig(
-                self._cluster_id, user_token
-            )
+            kubeconfig = await self._rancher.generate_kubeconfig(self._cluster_id, user_token)
 
             config, endpoint = self._prepare_kubeconfig(kubeconfig.config)
 
@@ -296,11 +307,17 @@ class SandboxService:
     def _to_sandbox_error(error: Exception) -> SandboxError:
         """Безопасное для клиента представление ошибки (без деталей Rancher)."""
         if isinstance(error, RancherError):
-            if error.status_code == 409:
-                return SandboxError("Ресурс песочницы уже существует", 409)
+            if error.status_code == HTTPStatus.CONFLICT:
+                return SandboxError(
+                    "Ресурс песочницы уже существует",
+                    HTTPStatus.CONFLICT,
+                )
 
-            if error.status_code == 422:
-                return SandboxError("Rancher отклонил параметры создания песочницы", 422)
+            if error.status_code == HTTPStatus.UNPROCESSABLE_ENTITY:
+                return SandboxError(
+                    "Rancher отклонил параметры создания песочницы",
+                    HTTPStatus.UNPROCESSABLE_ENTITY,
+                )
 
             if error.status_code in {400, 401, 403, 404}:
                 return SandboxError("Rancher не смог создать песочницу", 502)
@@ -310,42 +327,50 @@ class SandboxService:
         return SandboxError("Не удалось создать песочницу")
 
     async def _cleanup_created(
-            self,
-            sandbox_id: str,
-            created: _CreatedResources,
+        self,
+        sandbox_id: str,
+        created: _CreatedResources,
     ) -> None:
         steps: list[tuple[str, Callable[[], Awaitable[None]]]] = []
 
         if created.binding_id is not None:
-            steps.append((
-                "project role binding",
-                partial(
-                    self._rancher.delete_project_role_template_binding,
-                    created.binding_id,
-                ),
-            ))
+            steps.append(
+                (
+                    "project role binding",
+                    partial(
+                        self._rancher.delete_project_role_template_binding,
+                        created.binding_id,
+                    ),
+                )
+            )
 
         if created.namespace_id is not None:
-            steps.append((
-                "namespace",
-                partial(
-                    self._rancher.delete_namespace,
-                    self._cluster_id,
-                    created.namespace_id,
-                ),
-            ))
+            steps.append(
+                (
+                    "namespace",
+                    partial(
+                        self._rancher.delete_namespace,
+                        self._cluster_id,
+                        created.namespace_id,
+                    ),
+                )
+            )
 
         if created.user_id is not None:
-            steps.append((
-                "user",
-                partial(self._rancher.delete_user, created.user_id),
-            ))
+            steps.append(
+                (
+                    "user",
+                    partial(self._rancher.delete_user, created.user_id),
+                )
+            )
 
         if created.project_id is not None:
-            steps.append((
-                "project",
-                partial(self._rancher.delete_project, created.project_id),
-            ))
+            steps.append(
+                (
+                    "project",
+                    partial(self._rancher.delete_project, created.project_id),
+                )
+            )
 
         for resource, delete in steps:
             try:
@@ -379,9 +404,9 @@ class SandboxService:
 
     @staticmethod
     async def _delete_resource(
-            sandbox_id: str,
-            resource: str,
-            delete: Callable[[], Awaitable[None]],
+        sandbox_id: str,
+        resource: str,
+        delete: Callable[[], Awaitable[None]],
     ) -> None:
         try:
             await delete()

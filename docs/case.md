@@ -63,7 +63,10 @@ kubeconfig.
    - `frontend/` + `portal/` — страница с кнопкой **Create sandbox**;
    - `rancher-init/` — автоматическая настройка Rancher и выпуск токена.
 2. **API**
-   - `POST /api/sandboxes` — создать песочницу;
+   - `POST /api/v1/auth/signup` и `POST /api/v1/auth/login` — регистрация и
+     вход, пара JWT-токенов;
+   - `POST /api/v1/sandboxes` — создать песочницу;
+   - `DELETE /api/v1/sandboxes/{id}` — удалить песочницу с проверкой прав;
    - ответ с `id`, `namespace`, `status`, `endpoint`, `token`, `kubeconfig`,
      `created_at`.
 3. **Документация**
@@ -82,6 +85,10 @@ kubeconfig.
       портал без ручных шагов.
 - [ ] Портал открывается на `http://localhost:8080`.
 - [ ] Кнопка **Create sandbox** создаёт песочницу.
+- [ ] Пользователь может зарегистрироваться и войти, получить JWT.
+- [ ] Обычный пользователь удаляет только свои песочницы, администратор —
+      любые.
+- [ ] Пароли хранятся в PostgreSQL в виде хеша.
 - [ ] Пользователь получает endpoint, токен и kubeconfig.
 - [ ] `kubectl` с выданным kubeconfig создаёт deployment в своём namespace.
 - [ ] `kubectl get namespaces` возвращает `Forbidden`.
@@ -92,10 +99,9 @@ kubeconfig.
 
 ## Вне рамок
 
-- аутентификация пользователей портала;
 - сложный UI;
-- БД и очередь;
-- TTL, квоты, удаление песочниц;
+- обновление и отзыв токенов, rate limiting;
+- TTL, квоты, автоматическая очистка песочниц;
 - production-уровень безопасности и HA Rancher.
 
 ## Использование AI
