@@ -5,7 +5,7 @@ from typing import Annotated
 from fastapi import APIRouter, HTTPException, Path, Response, status
 
 from api.deps import CurrentUserDep, OptionalUserDep, SandboxServiceDep
-from api.schemas.sandbox import SandboxResponse
+from api.schemas.sandbox import SandboxCreateRequest, SandboxResponse
 from clients.exceptions import RancherError
 from services.exceptions import SandboxAccessDeniedError, SandboxNotFoundError
 from services.sandbox_service import SandboxError
@@ -17,11 +17,17 @@ router = APIRouter(prefix="/sandboxes", tags=["Sandboxes"])
 
 @router.post("", response_model=SandboxResponse, status_code=status.HTTP_201_CREATED)
 async def create_sandbox(
+    payload: SandboxCreateRequest,
     service: SandboxServiceDep,
     user: OptionalUserDep,
 ) -> SandboxResponse:
     try:
-        sandbox = await service.create_sandbox(owner=user)
+        sandbox = await service.create_sandbox(
+            name=payload.name,
+            actor=user,
+            owner_name=payload.owner,
+            description=payload.description,
+        )
 
     except SandboxError as error:
         status_code = (

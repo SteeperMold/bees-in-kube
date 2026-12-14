@@ -1,3 +1,5 @@
+from http import HTTPStatus
+
 import pytest
 
 from clients.models.binding import ProjectRoleTemplateBinding
@@ -12,6 +14,7 @@ from services.sandbox_service import (
     OWNER_ID_LABEL,
     OWNER_ROLE_LABEL,
     SANDBOX_ID_LABEL,
+    SandboxError,
     SandboxService,
 )
 
@@ -179,12 +182,20 @@ def _user(user_id: str = "user-1", role: UserRole = UserRole.USER) -> User:
 
 
 @pytest.mark.anyio
-async def test_create_sandbox_records_authenticated_owner() -> None:
+async def test_create_sandbox_uses_registered_name_for_user() -> None:
     rancher = FakeRancherClient()
     service = SandboxService(rancher=rancher)  # type: ignore[arg-type]
 
-    sandbox = await service.create_sandbox(_user())
+    sandbox = await service.create_sandbox(
+        name="api-gateway-dev",
+        actor=_user(),
+        owner_name="someone-else",
+        description="Изолированный стенд для проверки API",
+    )
 
+    assert sandbox.name == "api-gateway-dev"
+    assert sandbox.owner == "user-1"
+    assert sandbox.description == "Изолированный стенд для проверки API"
     assert sandbox.status == "ready"
     assert rancher.created_project_labels[OWNER_ID_LABEL] == "user-1"
     assert rancher.created_project_labels[OWNER_ROLE_LABEL] == "user"
@@ -195,10 +206,56 @@ async def test_create_sandbox_records_anonymous_owner() -> None:
     rancher = FakeRancherClient()
     service = SandboxService(rancher=rancher)  # type: ignore[arg-type]
 
-    await service.create_sandbox()
+    sandbox = await service.create_sandbox(
+        name="anonymous-sandbox",
+        owner_name="Гость",
+    )
 
+    assert sandbox.name == "anonymous-sandbox"
+    assert sandbox.owner == "Гость"
+    assert sandbox.description is None
     assert rancher.created_project_labels[OWNER_ID_LABEL] == ANONYMOUS_OWNER_ID
     assert rancher.created_project_labels[OWNER_ROLE_LABEL] == "anonymous"
+
+
+@pytest.mark.anyio
+async def test_anonymous_sandbox_requires_owner_name() -> None:
+    rancher = FakeRancherClient()
+    service = SandboxService(rancher=rancher)  # type: ignore[arg-type]
+
+    with pytest.raises(SandboxError) as error:
+        await service.create_sandbox(name="anonymous-sandbox")
+
+    assert error.value.status_code == HTTPStatus.UNPROCESSABLE_ENTITY
+    assert rancher.created_project_labels == {}
+
+
+@pytest.mark.anyio
+async def test_admin_sandbox_uses_requested_owner_name() -> None:
+    rancher = FakeRancherClient()
+    service = SandboxService(rancher=rancher)  # type: ignore[arg-type]
+
+    sandbox = await service.create_sandbox(
+        name="admin-created-sandbox",
+        actor=_user("admin", UserRole.ADMIN),
+        owner_name="Alice",
+    )
+
+    assert sandbox.owner == "Alice"
+
+
+@pytest.mark.anyio
+async def test_admin_sandbox_requires_owner_name() -> None:
+    rancher = FakeRancherClient()
+    service = SandboxService(rancher=rancher)  # type: ignore[arg-type]
+
+    with pytest.raises(SandboxError) as error:
+        await service.create_sandbox(
+            name="admin-created-sandbox",
+            actor=_user("admin", UserRole.ADMIN),
+        )
+
+    assert error.value.status_code == HTTPStatus.UNPROCESSABLE_ENTITY
 
 
 @pytest.mark.anyio
