@@ -31,6 +31,9 @@ PROJECT_MEMBER_ROLE = "project-member"
 @dataclass(frozen=True)
 class Sandbox:
     id: str
+    name: str
+    owner: str
+    description: str | None
     status: str
     namespace: str
     endpoint: str
@@ -211,7 +214,18 @@ class SandboxService:
 
         return user.id
 
-    async def create_sandbox(self, owner: User | None = None) -> Sandbox:
+    async def create_sandbox(
+        self,
+        *,
+        name: str,
+        actor: User | None = None,
+        owner_name: str | None = None,
+        description: str | None = None,
+    ) -> Sandbox:
+        sandbox_name = name.strip()
+        resolved_owner = self._resolve_owner_name(actor, owner_name)
+        description = description or None
+
         short_id = uuid.uuid4().hex[:8]
 
         sandbox_id = f"sb-{short_id}"
@@ -223,8 +237,8 @@ class SandboxService:
             "bees-in-kube/sandbox-id": sandbox_id,
             "bees-in-kube/created-at": str(int(created_at.timestamp())),
             "bees-in-kube/owner": resource_name,
-            OWNER_ID_LABEL: owner.id if owner else ANONYMOUS_OWNER_ID,
-            OWNER_ROLE_LABEL: owner.role.value if owner else "anonymous",
+            OWNER_ID_LABEL: actor.id if actor else ANONYMOUS_OWNER_ID,
+            OWNER_ROLE_LABEL: actor.role.value if actor else "anonymous",
         }
 
         password = self._generate_password()
@@ -276,6 +290,9 @@ class SandboxService:
 
             return Sandbox(
                 id=sandbox_id,
+                name=sandbox_name,
+                owner=resolved_owner,
+                description=description,
                 status="ready",
                 namespace=resource_name,
                 endpoint=endpoint,
@@ -302,6 +319,20 @@ class SandboxService:
                 raise
 
             raise self._to_sandbox_error(error) from error
+
+    @staticmethod
+    def _resolve_owner_name(actor: User | None, owner_name: str | None) -> str:
+        """Обычный пользователь не может подменить имя из профиля."""
+        if actor is not None and actor.role is UserRole.USER:
+            return actor.name
+
+        if not owner_name or not owner_name.strip():
+            raise SandboxError(
+                "Укажите имя владельца песочницы",
+                HTTPStatus.UNPROCESSABLE_ENTITY,
+            )
+
+        return owner_name.strip()
 
     @staticmethod
     def _to_sandbox_error(error: Exception) -> SandboxError:

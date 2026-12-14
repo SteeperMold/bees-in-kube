@@ -1,4 +1,5 @@
 from datetime import UTC, datetime
+from http import HTTPStatus
 from typing import Any
 
 import pytest
@@ -8,7 +9,7 @@ from starlette import status
 
 from domain.user import User, UserRole
 from services.exceptions import SandboxAccessDeniedError
-from services.sandbox_service import Sandbox
+from services.sandbox_service import Sandbox, SandboxError
 
 TEST_ADMIN_EMAIL = "admin@example.com"
 TEST_ADMIN_PASSWORD = "test-admin-password"
@@ -16,14 +17,41 @@ TEST_ADMIN_PASSWORD = "test-admin-password"
 
 class FakeSandboxService:
     def __init__(self) -> None:
-        self.created_for: list[User | None] = []
+        self.created: list[dict[str, Any]] = []
         self.deleted: list[tuple[str, User]] = []
+        self.create_error: Exception | None = None
         self.delete_error: Exception | None = None
 
-    async def create_sandbox(self, owner: User | None = None) -> Sandbox:
-        self.created_for.append(owner)
+    async def create_sandbox(
+        self,
+        *,
+        name: str,
+        actor: User | None = None,
+        owner_name: str | None = None,
+        description: str | None = None,
+    ) -> Sandbox:
+        if self.create_error is not None:
+            raise self.create_error
+
+        self.created.append(
+            {
+                "name": name,
+                "actor": actor,
+                "owner_name": owner_name,
+                "description": description,
+            }
+        )
+
+        if actor is not None and actor.role is UserRole.USER:
+            resolved_owner = actor.name
+        else:
+            resolved_owner = owner_name or "anonymous"
+
         return Sandbox(
             id="sb-test1234",
+            name=name,
+            owner=resolved_owner,
+            description=description,
             status="ready",
             namespace="sandbox-test1234",
             endpoint="https://localhost:8443/k8s/clusters/local",
@@ -67,10 +95,28 @@ async def test_anonymous_user_can_create_sandbox(
     fake = FakeSandboxService()
     app.state.sandbox_service = fake
 
-    response = await client.post("/api/v1/sandboxes")
+    response = await client.post(
+        "/api/v1/sandboxes",
+        json={
+            "name": "guest-sandbox",
+            "owner": "Гость",
+            "description": "Песочница без регистрации",
+        },
+    )
 
     assert response.status_code == status.HTTP_201_CREATED
-    assert fake.created_for == [None]
+    assert fake.created == [
+        {
+            "name": "guest-sandbox",
+            "actor": None,
+            "owner_name": "Гость",
+            "description": "Песочница без регистрации",
+        }
+    ]
+    body = response.json()
+    assert body["name"] == "guest-sandbox"
+    assert body["owner"] == "Гость"
+    assert body["description"] == "Песочница без регистрации"
 
 
 @pytest.mark.anyio
@@ -84,14 +130,71 @@ async def test_authenticated_user_creates_owned_sandbox(
 
     response = await client.post(
         "/api/v1/sandboxes",
+        json={"name": "user-sandbox"},
         headers={"Authorization": f"Bearer {payload['accessToken']}"},
     )
 
     assert response.status_code == status.HTTP_201_CREATED
-    owner = fake.created_for[0]
+    owner = fake.created[0]["actor"]
     assert owner is not None
     assert owner.id == payload["user"]["id"]
     assert owner.role is UserRole.USER
+    assert response.json()["owner"] == owner.name
+
+
+@pytest.mark.anyio
+async def test_create_sandbox_requires_name(
+    client: AsyncClient,
+    app: FastAPI,
+) -> None:
+    fake = FakeSandboxService()
+    app.state.sandbox_service = fake
+
+    response = await client.post(
+        "/api/v1/sandboxes",
+        json={"owner": "Гость"},
+    )
+
+    assert response.status_code == HTTPStatus.UNPROCESSABLE_ENTITY
+    assert fake.created == []
+
+
+@pytest.mark.anyio
+async def test_create_sandbox_rejects_blank_name(
+    client: AsyncClient,
+    app: FastAPI,
+) -> None:
+    fake = FakeSandboxService()
+    app.state.sandbox_service = fake
+
+    response = await client.post(
+        "/api/v1/sandboxes",
+        json={"name": "   ", "owner": "Гость"},
+    )
+
+    assert response.status_code == HTTPStatus.UNPROCESSABLE_ENTITY
+    assert fake.created == []
+
+
+@pytest.mark.anyio
+async def test_create_sandbox_maps_service_validation_error(
+    client: AsyncClient,
+    app: FastAPI,
+) -> None:
+    fake = FakeSandboxService()
+    fake.create_error = SandboxError(
+        "Укажите имя владельца песочницы",
+        HTTPStatus.UNPROCESSABLE_ENTITY,
+    )
+    app.state.sandbox_service = fake
+
+    response = await client.post(
+        "/api/v1/sandboxes",
+        json={"name": "guest-sandbox"},
+    )
+
+    assert response.status_code == HTTPStatus.UNPROCESSABLE_ENTITY
+    assert response.json()["detail"] == "Укажите имя владельца песочницы"
 
 
 @pytest.mark.anyio
