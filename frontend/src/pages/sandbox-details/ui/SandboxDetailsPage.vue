@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, onMounted, ref } from 'vue'
 import { useRouter } from 'vue-router'
-import { ArrowLeft, Check, Copy, Pencil, RotateCcw, Terminal, Trash2 } from '@lucide/vue'
+import { ArrowLeft, Check, Copy, RotateCcw, Terminal, Trash2 } from '@lucide/vue'
 import {
   fetchRancherHealth,
   fetchSandboxById,
@@ -11,9 +11,9 @@ import {
   type SandboxItem,
 } from '@entities/sandbox'
 import { DeleteSandboxModal } from '@features/delete-sandbox'
-import { DownloadKubeconfigButton, useDownloadKubeconfig } from '@features/download-kubeconfig'
-import { EditSandboxForm } from '@features/edit-sandbox'
+import { KubeconfigDownloadButton } from '@features/download-kubeconfig'
 import { copyToClipboard } from '@shared/lib'
+import { useSession } from '@shared/session'
 import { GlassButton, GlassSkeleton, LiquidGlassSurface, useToast } from '@shared/ui'
 import { PortalHeader } from '@widgets/portal-header'
 
@@ -23,18 +23,18 @@ const props = defineProps<{
 
 const router = useRouter()
 const { push } = useToast()
-const { copyKubeconfigById, isDownloading } = useDownloadKubeconfig()
+const { isAuthenticated } = useSession()
 
 const sandbox = ref<SandboxItem | null>(null)
 const isLoading = ref(true)
 const errorMessage = ref('')
-const isEditing = ref(false)
 const isDeleteOpen = ref(false)
 const copiedEndpoint = ref(false)
 const apiHealthy = ref<boolean | null>(null)
 const rancherHealthy = ref<boolean | null>(null)
 
-const labelEntries = computed(() => (sandbox.value ? Object.entries(sandbox.value.labels) : []))
+const canDelete = computed(() => isAuthenticated.value)
+const canDownloadKubeconfig = computed(() => isAuthenticated.value)
 
 const kubectlCommands = computed(() => {
   if (!sandbox.value) {
@@ -79,11 +79,6 @@ async function copyEndpoint() {
       copiedEndpoint.value = false
     }, 1800)
   }
-}
-
-function handleUpdated(updated: SandboxItem) {
-  sandbox.value = updated
-  isEditing.value = false
 }
 
 function handleDeleted() {
@@ -143,12 +138,14 @@ onMounted(() => {
             <p class="font-mono text-xs text-[var(--ios-tint)]">{{ sandbox.namespace }}</p>
           </div>
 
-          <div class="flex items-center gap-1.5">
-            <GlassButton variant="secondary" size="sm" @click="isEditing = !isEditing">
-              <Pencil class="h-3.5 w-3.5" />
-              {{ isEditing ? 'Отмена' : 'Изменить' }}
-            </GlassButton>
+          <div class="flex flex-wrap items-center justify-end gap-1.5">
+            <KubeconfigDownloadButton
+              :sandbox-id="sandbox.id"
+              :namespace="sandbox.namespace"
+              :can-download="canDownloadKubeconfig"
+            />
             <GlassButton
+              v-if="canDelete"
               variant="danger"
               size="sm"
               title="Удалить"
@@ -160,83 +157,47 @@ onMounted(() => {
           </div>
         </div>
 
-        <LiquidGlassSurface v-if="isEditing" variant="grouped" rounded="2xl" class="p-5">
-          <EditSandboxForm
-            :sandbox="sandbox"
-            @updated="handleUpdated"
-            @cancel="isEditing = false"
-          />
+        <p
+          v-if="sandbox.description"
+          class="text-sm leading-relaxed text-[var(--ios-text-secondary)]"
+        >
+          {{ sandbox.description }}
+        </p>
+
+        <SandboxMetaGrid :sandbox="sandbox" />
+
+        <LiquidGlassSurface variant="grouped" rounded="2xl" class="space-y-3 p-4">
+          <div class="flex items-center justify-between gap-2">
+            <span class="text-xs font-medium text-[var(--ios-text-secondary)]">Endpoint</span>
+            <button
+              type="button"
+              class="ios-fill inline-flex h-7 w-7 cursor-pointer items-center justify-center rounded-full text-[var(--ios-text-secondary)] hover:text-[var(--ios-text-primary)]"
+              title="Копировать endpoint"
+              aria-label="Копировать endpoint"
+              @click="copyEndpoint"
+            >
+              <Check v-if="copiedEndpoint" class="h-3.5 w-3.5 text-emerald-500" />
+              <Copy v-else class="h-3.5 w-3.5" />
+            </button>
+          </div>
+          <div
+            class="ios-code overflow-x-auto rounded-xl px-3 py-2 font-mono text-xs text-[var(--ios-text-primary)]"
+          >
+            {{ sandbox.endpoint }}
+          </div>
         </LiquidGlassSurface>
 
-        <template v-else>
-          <p
-            v-if="sandbox.description"
-            class="text-sm leading-relaxed text-[var(--ios-text-secondary)]"
+        <LiquidGlassSurface variant="grouped" rounded="2xl" class="space-y-2 p-4">
+          <div
+            class="flex items-center gap-1.5 text-xs font-medium text-[var(--ios-text-secondary)]"
           >
-            {{ sandbox.description }}
-          </p>
-
-          <SandboxMetaGrid :sandbox="sandbox" />
-
-          <LiquidGlassSurface variant="grouped" rounded="2xl" class="space-y-3 p-4">
-            <div class="flex items-center justify-between gap-2">
-              <span class="text-xs font-medium text-[var(--ios-text-secondary)]">Endpoint</span>
-              <button
-                type="button"
-                class="ios-fill inline-flex h-7 w-7 cursor-pointer items-center justify-center rounded-full text-[var(--ios-text-secondary)] hover:text-[var(--ios-text-primary)]"
-                title="Копировать endpoint"
-                aria-label="Копировать endpoint"
-                @click="copyEndpoint"
-              >
-                <Check v-if="copiedEndpoint" class="h-3.5 w-3.5 text-emerald-500" />
-                <Copy v-else class="h-3.5 w-3.5" />
-              </button>
-            </div>
-            <div
-              class="ios-code overflow-x-auto rounded-xl px-3 py-2 font-mono text-xs text-[var(--ios-text-primary)]"
-            >
-              {{ sandbox.endpoint }}
-            </div>
-            <div class="flex flex-wrap items-center gap-2 pt-1">
-              <DownloadKubeconfigButton :sandbox-id="sandbox.id" variant="primary" />
-              <GlassButton
-                variant="secondary"
-                :loading="isDownloading"
-                @click="copyKubeconfigById(sandbox.id)"
-              >
-                <Copy class="h-3.5 w-3.5" />
-                YAML
-              </GlassButton>
-            </div>
-          </LiquidGlassSurface>
-
-          <LiquidGlassSurface variant="grouped" rounded="2xl" class="space-y-2 p-4">
-            <div
-              class="flex items-center gap-1.5 text-xs font-medium text-[var(--ios-text-secondary)]"
-            >
-              <Terminal class="h-3.5 w-3.5 text-[var(--ios-tint)]" />
-              kubectl
-            </div>
-            <pre
-              class="ios-code overflow-x-auto rounded-xl p-3 font-mono text-xs leading-relaxed text-[var(--ios-text-primary)]"
-            ><code>{{ kubectlCommands }}</code></pre>
-          </LiquidGlassSurface>
-
-          <LiquidGlassSurface variant="grouped" rounded="2xl" class="space-y-2 p-4">
-            <div class="text-xs font-medium text-[var(--ios-text-secondary)]">
-              Labels ({{ labelEntries.length }})
-            </div>
-            <div class="flex flex-wrap gap-1.5">
-              <span
-                v-for="[key, value] in labelEntries"
-                :key="key"
-                class="ios-fill rounded-lg px-2 py-1 font-mono text-xs text-[var(--ios-text-primary)]"
-              >
-                {{ key }}={{ value }}
-              </span>
-            </div>
-          </LiquidGlassSurface>
-        </template>
+            <Terminal class="h-3.5 w-3.5 text-[var(--ios-tint)]" />
+            kubectl
+          </div>
+          <pre
+            class="ios-code overflow-x-auto rounded-xl p-3 font-mono text-xs leading-relaxed text-[var(--ios-text-primary)]"
+          ><code>{{ kubectlCommands }}</code></pre>
+        </LiquidGlassSurface>
       </div>
     </main>
 

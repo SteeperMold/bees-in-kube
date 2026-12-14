@@ -58,9 +58,14 @@ class RancherClient:
         name: str,
         description: str | None = None,
         labels: dict[str, str] | None = None,
+        annotations: dict[str, str] | None = None,
     ) -> RancherProject:
         payload = RancherProjectCreate(
-            cluster_id=cluster_id, name=name, description=description, labels=labels or {}
+            cluster_id=cluster_id,
+            name=name,
+            description=description,
+            labels=labels or {},
+            annotations=annotations or {},
         )
 
         request = self._client.build_request(
@@ -170,6 +175,16 @@ class RancherClient:
     async def delete_user(self, user_id: str) -> None:
         request = self._client.build_request(
             method=http.HTTPMethod.DELETE, url=f"v3/users/{user_id}"
+        )
+
+        await self._exec_request(request)
+
+    async def set_user_password(self, user_id: str, password: str) -> None:
+        request = self._client.build_request(
+            method=http.HTTPMethod.POST,
+            url=f"v3/users/{user_id}",
+            params={"action": "setpassword"},
+            json={"newPassword": password},
         )
 
         await self._exec_request(request)

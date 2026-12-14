@@ -1,7 +1,7 @@
 <script setup lang="ts">
-import { reactive, ref } from 'vue'
-import { Plus, Trash2 } from '@lucide/vue'
+import { computed, reactive, ref } from 'vue'
 import { createSandboxRequest, type SandboxCreateResponse } from '@entities/sandbox'
+import { useSession } from '@shared/session'
 import { GlassButton, GlassInput, GlassTextarea, useToast } from '@shared/ui'
 
 const emit = defineEmits<{
@@ -10,6 +10,9 @@ const emit = defineEmits<{
 }>()
 
 const { push } = useToast()
+const { user } = useSession()
+
+const showOwnerField = computed(() => user.value?.role !== 'user')
 
 const form = reactive({
   name: '',
@@ -17,40 +20,32 @@ const form = reactive({
   description: '',
 })
 
-const customLabels = ref<Array<{ key: string; value: string }>>([{ key: 'env', value: 'dev' }])
 const isSubmitting = ref(false)
+const nameError = ref('')
+const ownerError = ref('')
 const errorMessage = ref('')
-
-function addLabelRow() {
-  customLabels.value.push({ key: '', value: '' })
-}
-
-function removeLabelRow(index: number) {
-  customLabels.value.splice(index, 1)
-}
 
 async function onSubmit() {
   if (isSubmitting.value) {
     return
   }
-  isSubmitting.value = true
+
+  nameError.value = form.name.trim() ? '' : 'Укажите название песочницы'
+  ownerError.value =
+    showOwnerField.value && !form.owner.trim() ? 'Укажите имя владельца песочницы' : ''
   errorMessage.value = ''
 
-  const labels: Record<string, string> = {}
-  for (const row of customLabels.value) {
-    const key = row.key.trim()
-    const value = row.value.trim()
-    if (key && value) {
-      labels[key] = value
-    }
+  if (nameError.value || ownerError.value) {
+    return
   }
+
+  isSubmitting.value = true
 
   try {
     const created = await createSandboxRequest({
-      name: form.name.trim() || undefined,
-      owner: form.owner.trim() || undefined,
+      name: form.name.trim(),
+      owner: showOwnerField.value ? form.owner.trim() : undefined,
       description: form.description.trim() || undefined,
-      labels: Object.keys(labels).length > 0 ? labels : undefined,
     })
     push(`Песочница ${created.name} создана`, 'success')
     emit('created', created)
@@ -66,9 +61,24 @@ async function onSubmit() {
 <template>
   <form class="space-y-4" @submit.prevent="onSubmit">
     <div class="grid grid-cols-1 gap-3.5 sm:grid-cols-2">
-      <GlassInput v-model="form.name" label="Название" placeholder="api-gateway-dev" />
-      <GlassInput v-model="form.owner" label="Владелец" placeholder="alex.morozov" />
+      <GlassInput
+        v-model="form.name"
+        label="Название"
+        placeholder="api-gateway-dev"
+        :error="nameError"
+      />
+      <GlassInput
+        v-if="showOwnerField"
+        v-model="form.owner"
+        label="Владелец"
+        placeholder="alex.morozov"
+        :error="ownerError"
+      />
     </div>
+
+    <p v-if="user?.role === 'user'" class="text-xs text-[var(--ios-text-secondary)]">
+      Песочница будет создана от имени {{ user.name }}.
+    </p>
 
     <GlassTextarea
       v-model="form.description"
@@ -76,35 +86,6 @@ async function onSubmit() {
       placeholder="Назначение изолированного namespace"
       :rows="3"
     />
-
-    <div class="space-y-2">
-      <div class="flex items-center justify-between">
-        <span class="text-xs font-medium text-[var(--ios-text-secondary)]">Метки Rancher</span>
-        <button
-          type="button"
-          class="inline-flex cursor-pointer items-center gap-1 rounded-lg px-2 py-1 text-xs font-medium text-[var(--ios-tint)] transition-colors hover:bg-[var(--ios-tint-soft)]"
-          @click="addLabelRow"
-        >
-          <Plus class="h-3.5 w-3.5" />
-          Добавить
-        </button>
-      </div>
-
-      <div class="space-y-2">
-        <div v-for="(row, index) in customLabels" :key="index" class="flex items-center gap-2">
-          <GlassInput v-model="row.key" placeholder="ключ" class="flex-1" />
-          <GlassInput v-model="row.value" placeholder="значение" class="flex-1" />
-          <button
-            type="button"
-            class="ios-fill flex h-9 w-9 shrink-0 cursor-pointer items-center justify-center rounded-xl text-[var(--ios-text-secondary)] transition-colors hover:text-rose-500"
-            aria-label="Удалить метку"
-            @click="removeLabelRow(index)"
-          >
-            <Trash2 class="h-4 w-4" />
-          </button>
-        </div>
-      </div>
-    </div>
 
     <p v-if="errorMessage" class="text-xs text-rose-500 dark:text-rose-400">
       {{ errorMessage }}

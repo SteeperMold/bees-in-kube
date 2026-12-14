@@ -57,6 +57,7 @@ services:
     restart: unless-stopped
     environment:
       RANCHER_BASE_URL: https://rancher
+      RANCHER_PUBLIC_URL: ${SERVER_EXTERNAL_URL:-https://localhost:${RANCHER_PORT:-8443}}
       RANCHER_PORT: ${RANCHER_PORT:-8443}
       RANCHER_API_TOKEN_FILE: /shared/rancher_token.txt
       DATABASE_URL: "postgresql+asyncpg://${POSTGRES_USER:-bees}:${POSTGRES_PASSWORD:-bees-local-dev}@postgres:5432/${POSTGRES_DB:-bees}"
@@ -84,7 +85,11 @@ services:
       dockerfile: Dockerfile
     container_name: frontend
     ports:
-      - "3000:3000"
+      - "${PORTAL_PORT:-3000}:3000"
+    environment:
+      NUXT_BACKEND_BASE_URL: http://backend:8000
+    depends_on:
+      - backend
     restart: unless-stopped
 
   frontend-tests:

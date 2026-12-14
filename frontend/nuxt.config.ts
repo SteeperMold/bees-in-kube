@@ -29,6 +29,7 @@ export default defineNuxtConfig({
     plugins: [tailwindcss()],
   },
   runtimeConfig: {
+    backendBaseUrl: 'http://127.0.0.1:8000',
     public: {
       apiBase: '/api/v1',
     },

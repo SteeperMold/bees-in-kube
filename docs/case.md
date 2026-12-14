@@ -83,13 +83,13 @@ kubeconfig.
 
 - [ ] `git clone` → `docker compose up --build` на чистой машине поднимает
       портал без ручных шагов.
-- [ ] Портал открывается на `http://localhost:8080`.
+- [ ] Портал открывается на `http://localhost:3000`.
 - [ ] Кнопка **Create sandbox** создаёт песочницу.
 - [ ] Пользователь может зарегистрироваться и войти, получить JWT.
 - [ ] Обычный пользователь удаляет только свои песочницы, администратор —
       любые.
 - [ ] Пароли хранятся в PostgreSQL в виде хеша.
-- [ ] Пользователь получает endpoint, токен и kubeconfig.
+- [ ] Пользователь получает endpoint и kubeconfig.
 - [ ] `kubectl` с выданным kubeconfig создаёт deployment в своём namespace.
 - [ ] `kubectl get namespaces` возвращает `Forbidden`.
 - [ ] `docker compose down -v` возвращает окружение к чистому состоянию.

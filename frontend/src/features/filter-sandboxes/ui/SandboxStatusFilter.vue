@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { AlertCircle, CheckCircle2, CircleDashed, Layers, RefreshCw, Trash2 } from '@lucide/vue'
+import { AlertCircle, CheckCircle2, CircleDashed, Layers, Trash2 } from '@lucide/vue'
 import { Motion } from 'motion-v'
 import type { SandboxStatus } from '@entities/sandbox'
 import { SANDBOX_STATUS_OPTIONS } from '@shared/config'
@@ -18,7 +18,6 @@ const iconMap = {
   all: Layers,
   ready: CheckCircle2,
   provisioning: CircleDashed,
-  updating: RefreshCw,
   removing: Trash2,
   failed: AlertCircle,
 } as const
@@ -27,7 +26,6 @@ const iconToneMap = {
   all: 'text-[var(--ios-text-secondary)]',
   ready: 'text-emerald-500',
   provisioning: 'text-sky-500',
-  updating: 'text-amber-500',
   removing: 'text-slate-400',
   failed: 'text-rose-500',
 } as const

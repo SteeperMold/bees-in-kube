@@ -17,11 +17,6 @@ export const SANDBOX_STATUS_META: Record<SandboxStatus, SandboxStatusMeta> = {
     tone: 'blue',
     pulse: true,
   },
-  updating: {
-    label: 'Обновляется',
-    tone: 'amber',
-    pulse: true,
-  },
   removing: {
     label: 'Удаляется',
     tone: 'slate',

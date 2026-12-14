@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { Box, ChevronRight, Clock, Cpu, HardDrive, User } from '@lucide/vue'
+import { ChevronRight, Clock, User } from '@lucide/vue'
 import { formatRelativeTime } from '@shared/lib'
 import type { SandboxItem } from '../model/types'
 import SandboxStatusPill from './SandboxStatusPill.vue'
@@ -40,26 +40,13 @@ const emit = defineEmits<{
     </div>
 
     <div class="flex shrink-0 items-center gap-3">
-      <div
-        class="hidden items-center gap-3 font-mono text-xs text-[var(--ios-text-tertiary)] tabular-nums md:flex"
+      <span
+        class="hidden items-center gap-1 font-mono text-xs text-[var(--ios-text-tertiary)] tabular-nums sm:inline-flex"
+        title="Создана"
       >
-        <span class="inline-flex items-center gap-1" title="CPU">
-          <Cpu class="h-3.5 w-3.5" aria-hidden="true" />
-          {{ sandbox.resources.cpuLimit }}
-        </span>
-        <span class="inline-flex items-center gap-1" title="RAM">
-          <HardDrive class="h-3.5 w-3.5" aria-hidden="true" />
-          {{ sandbox.resources.memoryLimit }}
-        </span>
-        <span class="inline-flex items-center gap-1" title="Pods">
-          <Box class="h-3.5 w-3.5" aria-hidden="true" />
-          {{ sandbox.resources.podsCount }}
-        </span>
-        <span class="inline-flex items-center gap-1 font-sans" title="Обновлена">
-          <Clock class="h-3.5 w-3.5" aria-hidden="true" />
-          {{ formatRelativeTime(sandbox.updatedAt) }}
-        </span>
-      </div>
+        <Clock class="h-3.5 w-3.5" aria-hidden="true" />
+        {{ formatRelativeTime(sandbox.created_at) }}
+      </span>
 
       <div class="flex items-center gap-0.5" @click.stop>
         <slot name="actions" />

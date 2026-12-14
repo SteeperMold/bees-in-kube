@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed } from 'vue'
-import { AlertCircle, CheckCircle2, CircleDashed, RefreshCw, Trash2 } from '@lucide/vue'
+import { AlertCircle, CheckCircle2, CircleDashed, Trash2 } from '@lucide/vue'
 import { SANDBOX_STATUS_META } from '../model/status'
 import type { SandboxStatus } from '../model/types'
 
@@ -31,7 +31,6 @@ const iconComponent = computed(() => {
   const map = {
     ready: CheckCircle2,
     provisioning: CircleDashed,
-    updating: RefreshCw,
     removing: Trash2,
     failed: AlertCircle,
   }

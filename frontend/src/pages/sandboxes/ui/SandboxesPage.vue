@@ -4,7 +4,6 @@ import {
   fetchRancherHealth,
   fetchSandboxes,
   fetchSystemHealth,
-  type SandboxCreateResponse,
   type SandboxItem,
   type SandboxSortField,
   type SandboxStatus,
@@ -13,6 +12,7 @@ import {
 import { DeleteSandboxModal } from '@features/delete-sandbox'
 import { DEFAULT_PAGE_SIZE } from '@shared/config'
 import { debounce } from '@shared/lib'
+import { useSession } from '@shared/session'
 import { useToast } from '@shared/ui'
 import { CreateSandboxModal } from '@widgets/create-sandbox-modal'
 import { PortalHeader } from '@widgets/portal-header'
@@ -21,6 +21,7 @@ import { SandboxList } from '@widgets/sandbox-list'
 import { SandboxToolbar } from '@widgets/sandbox-toolbar'
 
 const { push } = useToast()
+const { isAuthenticated } = useSession()
 
 const items = ref<SandboxItem[]>([])
 const totalFiltered = ref(0)
@@ -28,7 +29,6 @@ const hasMore = ref(false)
 const countsByStatus = ref<Record<SandboxStatus, number>>({
   ready: 0,
   provisioning: 0,
-  updating: 0,
   removing: 0,
   failed: 0,
 })
@@ -36,7 +36,7 @@ const countsByStatus = ref<Record<SandboxStatus, number>>({
 const searchQuery = ref('')
 const debouncedSearch = ref('')
 const statusFilter = ref<SandboxStatus | 'all'>('all')
-const sortValue = ref('createdAt:desc')
+const sortValue = ref('created_at:desc')
 
 const isLoading = ref(true)
 const isLoadingMore = ref(false)
@@ -56,6 +56,9 @@ const totalAll = computed(() =>
   Object.values(countsByStatus.value).reduce((acc, value) => acc + value, 0),
 )
 
+const canDelete = computed(() => isAuthenticated.value)
+const canDownloadKubeconfig = computed(() => isAuthenticated.value)
+
 const hasActiveFilters = computed(
   () => debouncedSearch.value.trim().length > 0 || statusFilter.value !== 'all',
 )
@@ -63,7 +66,7 @@ const hasActiveFilters = computed(
 const parsedSort = computed(() => {
   const [field, order] = sortValue.value.split(':')
   return {
-    sortBy: (field || 'createdAt') as SandboxSortField,
+    sortBy: (field || 'created_at') as SandboxSortField,
     sortOrder: (order || 'desc') as SortOrder,
   }
 })
@@ -122,8 +125,8 @@ async function loadSandboxes(mode: 'reset' | 'append' | 'refresh' = 'reset') {
     }
 
     totalFiltered.value = response.total
-    hasMore.value = response.hasMore
-    countsByStatus.value = response.countsByStatus
+    hasMore.value = response.has_more
+    countsByStatus.value = response.counts_by_status
   } catch (error) {
     if (error instanceof DOMException && error.name === 'AbortError') {
       return
@@ -165,31 +168,8 @@ function handleResetFilters() {
   statusFilter.value = 'all'
 }
 
-function handleCreated(created: SandboxCreateResponse) {
-  const { token: _token, kubeconfig: _kubeconfig, ...sandboxItem } = created
-  countsByStatus.value = {
-    ...countsByStatus.value,
-    [sandboxItem.status]: (countsByStatus.value[sandboxItem.status] ?? 0) + 1,
-  }
+function handleCreated() {
   loadSandboxes('refresh')
-}
-
-function handleUpdated(updated: SandboxItem) {
-  const index = items.value.findIndex((item) => item.id === updated.id)
-  if (index !== -1) {
-    const previousStatus = items.value[index]!.status
-    if (previousStatus !== updated.status) {
-      countsByStatus.value = {
-        ...countsByStatus.value,
-        [previousStatus]: Math.max(0, (countsByStatus.value[previousStatus] ?? 1) - 1),
-        [updated.status]: (countsByStatus.value[updated.status] ?? 0) + 1,
-      }
-    }
-    items.value[index] = updated
-  }
-  if (selectedSandbox.value?.id === updated.id) {
-    selectedSandbox.value = updated
-  }
 }
 
 function handleDeleted(id: string) {
@@ -247,6 +227,7 @@ onBeforeUnmount(() => {
         :has-more="hasMore"
         :error-message="errorMessage"
         :has-active-filters="hasActiveFilters"
+        :can-delete="canDelete"
         @select="selectedSandbox = $event"
         @delete="deletingSandbox = $event"
         @load-more="loadSandboxes('append')"
@@ -264,8 +245,9 @@ onBeforeUnmount(() => {
 
     <SandboxDetailsDrawer
       :sandbox="selectedSandbox"
+      :can-delete="canDelete"
+      :can-download-kubeconfig="canDownloadKubeconfig"
       @close="selectedSandbox = null"
-      @updated="handleUpdated"
       @delete="deletingSandbox = $event"
     />
 

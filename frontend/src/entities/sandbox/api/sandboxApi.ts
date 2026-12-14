@@ -1,13 +1,12 @@
 import { apiFetch } from '@shared/api'
 import type {
   RancherHealthResponse,
+  KubeconfigResponse,
   SandboxCreatePayload,
   SandboxCreateResponse,
   SandboxItem,
-  SandboxKubeconfigPayload,
   SandboxListParams,
   SandboxListResponse,
-  SandboxUpdatePayload,
   SystemHealthResponse,
 } from '../model/types'
 
@@ -19,8 +18,8 @@ export function fetchSandboxes(
     query: {
       q: params.q,
       status: params.status,
-      sortBy: params.sortBy,
-      sortOrder: params.sortOrder,
+      sort_by: params.sortBy,
+      sort_order: params.sortOrder,
       offset: params.offset,
       limit: params.limit,
     },
@@ -32,6 +31,10 @@ export function fetchSandboxById(id: string, signal?: AbortSignal): Promise<Sand
   return apiFetch<SandboxItem>(`/sandboxes/${encodeURIComponent(id)}`, { signal })
 }
 
+export function fetchSandboxKubeconfig(id: string): Promise<KubeconfigResponse> {
+  return apiFetch<KubeconfigResponse>(`/sandboxes/${encodeURIComponent(id)}/kubeconfig`)
+}
+
 export function createSandboxRequest(
   payload: SandboxCreatePayload,
 ): Promise<SandboxCreateResponse> {
@@ -41,25 +44,9 @@ export function createSandboxRequest(
   })
 }
 
-export function updateSandboxRequest(
-  id: string,
-  payload: SandboxUpdatePayload,
-): Promise<SandboxItem> {
-  return apiFetch<SandboxItem>(`/sandboxes/${encodeURIComponent(id)}`, {
-    method: 'PATCH',
-    body: payload,
-  })
-}
-
-export function deleteSandboxRequest(id: string): Promise<{ deleted: boolean; id: string }> {
-  return apiFetch<{ deleted: boolean; id: string }>(`/sandboxes/${encodeURIComponent(id)}`, {
+export function deleteSandboxRequest(id: string): Promise<undefined> {
+  return apiFetch<undefined>(`/sandboxes/${encodeURIComponent(id)}`, {
     method: 'DELETE',
-  })
-}
-
-export function fetchSandboxKubeconfig(id: string): Promise<SandboxKubeconfigPayload> {
-  return apiFetch<SandboxKubeconfigPayload>(`/sandboxes/${encodeURIComponent(id)}/kubeconfig`, {
-    query: { format: 'json' },
   })
 }
 

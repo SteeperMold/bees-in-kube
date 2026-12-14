@@ -5,11 +5,11 @@
 (песочницу) для запуска своего приложения.
 
 > [!IMPORTANT]
-> Репозиторий находится в активной разработке. Бэкенд уже умеет создавать и
-> удалять песочницы через Rancher API, регистрировать пользователей и
-> проверять JWT. Фронтенд пока работает с демонстрационным in-memory
-> хранилищем и ещё не подключён к бэкенду. Команды и адреса ниже описывают
-> **целевое состояние MVP**; фактический прогресс — в разделе
+> Репозиторий находится в активной разработке. Бэкенд умеет создавать,
+> перечислять, показывать и удалять песочницы через Rancher API,
+> регистрировать пользователей и проверять JWT. Фронтенд подключён к
+> бэкенду: вход и регистрация, создание песочницы, список, карточка и
+> удаление работают через реальный API. Фактический прогресс — в разделе
 > [«Текущее состояние»](#текущее-состояние).
 
 ## Содержание
@@ -55,15 +55,17 @@ docker compose up --build
 
 ## Быстрый старт
 
-> Целевой сценарий MVP.
-
 ```bash
 docker compose up --build          # первый запуск занимает несколько минут (настройка Rancher)
 # или: docker compose up --build -d --wait   (возвращает управление, когда все сервисы healthy)
 ```
 
-1. Откройте <http://localhost:8080> и нажмите **Create sandbox**.
-2. Скачайте kubeconfig (токен показывается только один раз).
+1. Откройте <http://localhost:3000>, при необходимости войдите или
+   зарегистрируйтесь (администратор по умолчанию — `admin@example.com` /
+   `change-me-admin`).
+2. Нажмите **Create sandbox** и заполните имя; после создания скачайте
+   kubeconfig. Владелец авторизованной песочницы может позднее получить новый
+   kubeconfig через API.
 3. Используйте его с хоста:
 
    ```bash
@@ -73,14 +75,31 @@ docker compose up --build          # первый запуск занимает 
    kubectl get namespaces            # Forbidden: доступ ограничен namespace песочницы
    ```
 
-То же самое без UI:
+То же самое без UI (бэкенд напрямую):
 
 ```bash
-curl -s -X POST http://localhost:8080/api/sandboxes
-# {"id": "...", "namespace": "sandbox-...", "status": "ready",
-#  "endpoint": "https://localhost:8443/k8s/clusters/local",
-#  "token": "kubeconfig-u-...", "kubeconfig": "...", "created_at": "..."}
+curl -s http://localhost:8000/api/v1/sandboxes
+# {"items": [...], "total": 1, "offset": 0, "limit": 20, "has_more": false,
+#  "counts_by_status": {"ready": 1, ...}}
+
+curl -s -X POST http://localhost:8000/api/v1/sandboxes \
+  -H 'Content-Type: application/json' \
+  -d '{"name":"my-sandbox","owner":"John","description":"для эксперимента"}'
+# {"id": "...", "name": "my-sandbox", "owner": "John", "status": "ready",
+#  "namespace": "sandbox-...", "endpoint": "https://localhost:8443/k8s/clusters/local",
+#  "kubeconfig": "...", "created_at": "..."}
 ```
+
+Список и карточка песочницы доступны анонимно; удаление требует JWT.
+Владелец авторизованной песочницы может повторно получить kubeconfig:
+
+```bash
+curl -s http://localhost:8000/api/v1/sandboxes/<id>/kubeconfig \
+  -H 'Authorization: Bearer <accessToken>'
+```
+
+Повторная выдача создаёт новый kubeconfig служебного пользователя Rancher;
+не передавайте его другим пользователям.
 
 В UI Rancher по адресу <https://localhost:8443> можно войти как
 `admin` / `local-dev-only-change-me` (только для локальной разработки;
@@ -104,9 +123,13 @@ docker compose down -v
 
 | Что | Адрес |
 | --- | --- |
-| Портал | <http://localhost:8080> |
+| Портал | <http://localhost:3000> |
 | Backend API (Swagger) | <http://localhost:8000/docs> |
 | UI Rancher (для исследования и отладки) | <https://localhost:8443> |
+
+Фронтенд обращается к бэкенду через собственный прокси `/api/**`
+(Nuxt server route), поэтому браузеру не нужен CORS и отдельный адрес
+бэкенда.
 
 ## Аутентификация
 
@@ -152,6 +175,11 @@ Authorization: Bearer <accessToken>
 для локальной разработки. Refresh-токен возвращается, но эндпоинта его
 обновления пока нет.
 
+В интерфейсе портала доступны вход и регистрация; сессия сохраняется в
+`localStorage`, access-токен автоматически подставляется в запросы к
+`/api/v1`. Анонимный посетитель тоже может создать песочницу, указав
+владельца, но не может её удалить.
+
 Подробности — в [`backend/README.md`](backend/README.md) и
 [ADR 0003](docs/decisions/0003-auth-and-users.md).
 
@@ -160,12 +188,19 @@ Authorization: Bearer <accessToken>
 После создания песочницы портал отдаёт:
 
 - `id` — идентификатор песочницы;
+- `name` — имя, заданное пользователем;
+- `owner` — отображаемое имя владельца;
+- `description` — описание (может быть `null`);
 - `namespace` — namespace в кластере `local`;
-- `status` — состояние (`ready`, `failed`, ...);
+- `status` — состояние (`ready`, `provisioning`, `removing`, `failed`);
 - `endpoint` — адрес Kubernetes API для kubeconfig;
-- `token` — токен пользователя песочницы (показывается один раз);
-- `kubeconfig` — готовый kubeconfig для скачивания;
+- `kubeconfig` — готовый kubeconfig; возвращается при создании и по
+  `GET /api/v1/sandboxes/{id}/kubeconfig` только владельцу с JWT;
 - `created_at` — время создания.
+
+Список и карточка песочницы возвращают те же поля, кроме `kubeconfig`.
+Создание, перечисление и чтение доступны анонимно; удаление требует JWT и
+прав на песочницу.
 
 Дальше пользователь работает обычным `kubectl`, не имея доступа к другим
 namespace и к ресурсам кластера.
@@ -194,7 +229,7 @@ Docker непрактично. Поэтому в MVP песочница — эт
 
 | Сервис | Назначение | Порт на хосте |
 | --- | --- | --- |
-| `portal` | nginx: раздаёт собранный фронтенд и проксирует `/api` в бэкенд | 8080 |
+| `frontend` | Nuxt: UI портала и серверный прокси `/api/**` в бэкенд | 3000 |
 | `backend` | API портала; единственный компонент, который обращается к Rancher | 8000 |
 | `postgres` | PostgreSQL: пользователи портала и хеши паролей | не публикуется |
 | `rancher` | Rancher со встроенным кластером `local`; данные в именованном volume | 8443 |
@@ -202,8 +237,8 @@ Docker непрактично. Поэтому в MVP песочница — эт
 
 ```mermaid
 flowchart LR
-    U[Браузер] -->|http://localhost:8080| P[portal<br/>nginx + фронтенд]
-    P -->|/api| B[backend]
+    U[Браузер] -->|http://localhost:3000| P[frontend<br/>Nuxt UI + /api proxy]
+    P -->|/api/v1| B[backend]
     B -->|SQL| DB[(postgres)]
     B -->|Rancher API| R[rancher<br/>кластер local]
     I[rancher-init] -->|первичная настройка| R
@@ -214,18 +249,23 @@ flowchart LR
 ```mermaid
 sequenceDiagram
     actor User as Пользователь
-    participant FE as portal
+    participant FE as frontend
     participant BE as backend
     participant R as Rancher API
 
     User->>FE: Нажимает «Create sandbox»
-    FE->>BE: POST /api/sandboxes
+    FE->>BE: POST /api/v1/sandboxes
     BE->>R: Создать проект и namespace
     BE->>R: Создать пользователя и выдать доступ к проекту
     BE->>R: Получить kubeconfig пользователя
     R-->>BE: kubeconfig
-    BE-->>FE: Endpoint, токен, kubeconfig
-    FE-->>User: Данные для подключения
+    BE-->>FE: Карточка песочницы и kubeconfig
+    FE-->>User: Данные для подключения (один раз)
+    User->>FE: Открывает список песочниц
+    FE->>BE: GET /api/v1/sandboxes
+    BE->>R: Перечислить проекты с меткой песочницы
+    R-->>BE: Проекты
+    BE-->>FE: items, total, counts_by_status
 ```
 
 ## MVP
@@ -238,8 +278,10 @@ sequenceDiagram
    kubeconfig.
 4. **Пользователи и права**: регистрация, JWT, роли аноним/пользователь/админ,
    удаление только своих или любых песочниц.
-5. **Фронтенд**: страница с кнопкой «Create sandbox».
-6. **Выдача результата**: endpoint, токен и kubeconfig для скачивания.
+5. **Фронтенд**: вход и регистрация, создание песочницы, список, карточка и
+   удаление.
+6. **Выдача результата**: endpoint и kubeconfig; владелец может повторно
+   запросить kubeconfig с JWT.
 
 ### Вне рамок MVP
 
@@ -287,7 +329,7 @@ smoke-тест против работающего стека пока не ре
 | --- | --- |
 | `rancher` не становится healthy | Выделите Docker не меньше 6–8 ГБ ОЗУ; смотрите `docker compose logs rancher`. Привилегированные контейнеры должны быть разрешены. |
 | `rancher-init` падает с «admin login failed» | Пароль администратора сменили в UI, а volume с токеном потерян. Выполните `docker compose down -v`. |
-| Порт 8080 или 8443 занят | `PORTAL_PORT=9080 RANCHER_PORT=9443 docker compose up --build` (URL в kubeconfig следует за `RANCHER_PORT`). |
+| Порт 3000 или 8443 занят | `PORTAL_PORT=9080 RANCHER_PORT=9443 docker compose up --build` (URL в kubeconfig следует за `RANCHER_PORT`). |
 | Браузер ругается на сертификат Rancher | Самоподписанный сертификат; для локальной разработки это ожидаемо. Не отключайте проверку TLS в production-сценариях. |
 | `kubectl` получает `Forbidden` на чужие namespace | Так и должно быть: доступ песочницы ограничен её проектом и namespace. |
 
@@ -296,7 +338,7 @@ smoke-тест против работающего стека пока не ре
 ```text
 .
 ├── backend/              # FastAPI: API, auth, клиент Rancher, тесты
-├── frontend/             # Nuxt: интерфейс портала (пока с demo-хранилищем)
+├── frontend/             # Nuxt: UI портала и прокси /api → backend
 ├── rancher_init/         # одноразовая настройка Rancher и выпуск токена
 ├── docs/                 # исследование, ADR и карточка кейса
 ├── docker-compose.yaml   # Rancher, PostgreSQL, backend, frontend, тестовые профили
@@ -307,14 +349,14 @@ smoke-тест против работающего стека пока не ре
 
 | Компонент | Статус |
 | --- | --- |
-| `docker-compose.yaml` с Rancher и PostgreSQL | ✅ есть |
-| Бэкенд FastAPI: песочницы | ✅ создание и удаление |
+| `docker-compose.yaml` с Rancher, PostgreSQL и фронтендом | ✅ есть |
+| Бэкенд FastAPI: создание, список, карточка и удаление песочниц | ✅ есть |
 | Регистрация, вход, JWT и роли | ✅ есть |
 | Пользователи в PostgreSQL | ✅ есть |
 | `rancher-init` | ✅ есть |
-| Фронтенд | 🚧 есть UI, но работает с demo-хранилищем |
-| Интеграция фронтенда с бэкендом | ⏳ не реализована |
-| `portal` (nginx) | ⏳ не реализован |
+| Фронтенд | ✅ UI на Nuxt |
+| Интеграция фронтенда с бэкендом | ✅ прокси `/api/**`, авторизация, песочницы |
+| `portal` (nginx) | ⏳ не реализован; прокси выполняет Nuxt |
 | Профиль `test` | ✅ backend и frontend; e2e — ⏳ |
 | Документация | ✅ этот README, `docs/`, `AGENTS.md` |
 

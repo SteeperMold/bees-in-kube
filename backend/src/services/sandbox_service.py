@@ -22,10 +22,15 @@ from services.exceptions import SandboxAccessDeniedError, SandboxNotFoundError
 logger = logging.getLogger(__name__)
 
 SANDBOX_ID_LABEL = "bees-in-kube/sandbox-id"
+CREATED_AT_LABEL = "bees-in-kube/created-at"
 OWNER_ID_LABEL = "bees-in-kube/owner-id"
 OWNER_ROLE_LABEL = "bees-in-kube/owner-role"
+SANDBOX_NAME_ANNOTATION = "bees-in-kube/name"
+OWNER_NAME_ANNOTATION = "bees-in-kube/owner-name"
+SANDBOX_DESCRIPTION_ANNOTATION = "bees-in-kube/description"
 ANONYMOUS_OWNER_ID = "anonymous"
 PROJECT_MEMBER_ROLE = "project-member"
+SANDBOX_STATUSES = ("ready", "provisioning", "removing", "failed")
 
 
 @dataclass(frozen=True)
@@ -36,6 +41,19 @@ class Sandbox:
     endpoint: str
     kubeconfig: str
     created_at: datetime
+
+
+@dataclass(frozen=True)
+class SandboxPage:
+    items: list[Sandbox]
+    total: int
+    offset: int
+    limit: int
+    counts_by_status: dict[str, int]
+
+    @property
+    def has_more(self) -> bool:
+        return self.offset + len(self.items) < self.total
 
 
 class SandboxError(Exception):
@@ -79,12 +97,155 @@ class SandboxService:
         if not self._endpoint:
             return config, first_server
 
-        endpoint = f"{self._endpoint}/k8s/clusters/{self._cluster_id}"
+        endpoint = self._build_endpoint()
 
         for cluster in clusters:
             cluster["cluster"]["server"] = endpoint
 
         return yaml.safe_dump(data, sort_keys=False), endpoint
+
+    def _build_endpoint(self) -> str:
+        if not self._endpoint:
+            return ""
+
+        return f"{self._endpoint}/k8s/clusters/{self._cluster_id}"
+
+    async def list_sandboxes(  # noqa: PLR0913
+        self,
+        *,
+        query: str | None = None,
+        status: str | None = None,
+        sort_by: str = "created_at",
+        sort_order: str = "desc",
+        offset: int = 0,
+        limit: int = 20,
+    ) -> SandboxPage:
+        projects = await self._rancher.list_projects(self._cluster_id)
+        sandboxes = [
+            self._sandbox_from_project(project)
+            for project in projects
+            if project.labels.get(SANDBOX_ID_LABEL)
+        ]
+
+        counts_by_status = dict.fromkeys(SANDBOX_STATUSES, 0)
+        for sandbox in sandboxes:
+            counts_by_status[sandbox.status] = counts_by_status.get(sandbox.status, 0) + 1
+
+        filtered = sandboxes
+        normalized_query = (query or "").strip().lower()
+        if normalized_query:
+            filtered = [
+                sandbox for sandbox in filtered if self._matches_query(sandbox, normalized_query)
+            ]
+
+        if status and status != "all":
+            filtered = [sandbox for sandbox in filtered if sandbox.status == status]
+
+        if sort_by == "name":
+            filtered.sort(key=lambda sandbox: sandbox.name.lower())
+        elif sort_by == "status":
+            filtered.sort(key=lambda sandbox: sandbox.status)
+        else:
+            filtered.sort(key=lambda sandbox: sandbox.created_at)
+
+        if sort_order != "asc":
+            filtered.reverse()
+
+        total = len(filtered)
+        items = filtered[offset : offset + limit]
+
+        return SandboxPage(
+            items=items,
+            total=total,
+            offset=offset,
+            limit=limit,
+            counts_by_status=counts_by_status,
+        )
+
+    async def get_sandbox(self, sandbox_id: str) -> Sandbox:
+        project = await self._find_project(sandbox_id, f"{SANDBOX_ID_LABEL}={sandbox_id}")
+        return self._sandbox_from_project(project)
+
+    async def get_kubeconfig(self, sandbox_id: str, actor: User) -> str:
+        project = await self._find_project(sandbox_id, f"{SANDBOX_ID_LABEL}={sandbox_id}")
+        self._ensure_can_get_kubeconfig(sandbox_id, project, actor)
+
+        bindings = await self._find_bindings(project.id)
+        user_id = await self._find_user_id(project.name, bindings)
+        if user_id is None:
+            logger.warning("Sandbox %s has no project member user", sandbox_id)
+            raise SandboxError("Не удалось получить kubeconfig песочницы", 503)
+
+        password = self._generate_password()
+        await self._rancher.set_user_password(user_id, password)
+        user_token = await self._rancher.login(project.name, password)
+        kubeconfig = await self._rancher.generate_kubeconfig(self._cluster_id, user_token)
+        config, _ = self._prepare_kubeconfig(kubeconfig.config)
+        return config
+
+    def _sandbox_from_project(self, project: RancherProject) -> Sandbox:
+        sandbox_id = project.labels[SANDBOX_ID_LABEL]
+        description = project.annotations.get(SANDBOX_DESCRIPTION_ANNOTATION)
+        if description is None and project.description:
+            description = project.description
+            if description.startswith("Bees-In-Kube sandbox "):
+                description = None
+
+        return Sandbox(
+            id=sandbox_id,
+            name=project.annotations.get(SANDBOX_NAME_ANNOTATION) or project.name,
+            owner=(
+                project.annotations.get(OWNER_NAME_ANNOTATION)
+                or project.labels.get(OWNER_ID_LABEL)
+                or ANONYMOUS_OWNER_ID
+            ),
+            description=description,
+            status=self._project_status(project),
+            namespace=project.name,
+            endpoint=self._build_endpoint(),
+            kubeconfig="",
+            created_at=self._project_created_at(project),
+        )
+
+    @staticmethod
+    def _matches_query(sandbox: Sandbox, query: str) -> bool:
+        haystack = " ".join(
+            filter(
+                None,
+                (
+                    sandbox.id,
+                    sandbox.name,
+                    sandbox.owner,
+                    sandbox.description,
+                    sandbox.namespace,
+                ),
+            )
+        )
+        return query in haystack.lower()
+
+    @staticmethod
+    def _project_status(project: RancherProject) -> str:
+        if project.transitioning == "error" or project.state in {"error", "failed"}:
+            return "failed"
+
+        if project.state == "removing":
+            return "removing"
+
+        if project.transitioning == "yes" or project.state != "active":
+            return "provisioning"
+
+        return "ready"
+
+    @staticmethod
+    def _project_created_at(project: RancherProject) -> datetime:
+        raw_value = project.labels.get(CREATED_AT_LABEL)
+        if raw_value:
+            try:
+                return datetime.fromtimestamp(int(raw_value), tz=UTC)
+            except ValueError:
+                logger.warning("Sandbox project %s has invalid created-at label", project.id)
+
+        return datetime.now(UTC)
 
     async def delete_sandbox(self, sandbox_id: str, actor: User) -> None:
         label_selector = f"{SANDBOX_ID_LABEL}={sandbox_id}"
@@ -143,6 +304,15 @@ class SandboxService:
         if actor.role is UserRole.ADMIN:
             return
 
+        if project.labels.get(OWNER_ID_LABEL) != actor.id:
+            raise SandboxAccessDeniedError(sandbox_id)
+
+    @staticmethod
+    def _ensure_can_get_kubeconfig(
+        sandbox_id: str,
+        project: RancherProject,
+        actor: User,
+    ) -> None:
         if project.labels.get(OWNER_ID_LABEL) != actor.id:
             raise SandboxAccessDeniedError(sandbox_id)
 
@@ -220,12 +390,18 @@ class SandboxService:
         created_at = datetime.now(UTC)
 
         labels = {
-            "bees-in-kube/sandbox-id": sandbox_id,
-            "bees-in-kube/created-at": str(int(created_at.timestamp())),
+            SANDBOX_ID_LABEL: sandbox_id,
+            CREATED_AT_LABEL: str(int(created_at.timestamp())),
             "bees-in-kube/owner": resource_name,
             OWNER_ID_LABEL: owner.id if owner else ANONYMOUS_OWNER_ID,
             OWNER_ROLE_LABEL: owner.role.value if owner else "anonymous",
         }
+        annotations = {
+            SANDBOX_NAME_ANNOTATION: sandbox_name,
+            OWNER_NAME_ANNOTATION: resolved_owner,
+        }
+        if description is not None:
+            annotations[SANDBOX_DESCRIPTION_ANNOTATION] = description
 
         password = self._generate_password()
 
@@ -237,6 +413,7 @@ class SandboxService:
                 name=resource_name,
                 description=f"Bees-In-Kube sandbox {sandbox_id}",
                 labels=labels,
+                annotations=annotations,
             )
 
             created.project_id = project.id

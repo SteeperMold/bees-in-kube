@@ -1,2 +1,1 @@
-export { useDownloadKubeconfig } from './model/useDownloadKubeconfig'
-export { default as DownloadKubeconfigButton } from './ui/DownloadKubeconfigButton.vue'
+export { default as KubeconfigDownloadButton } from './ui/KubeconfigDownloadButton.vue'

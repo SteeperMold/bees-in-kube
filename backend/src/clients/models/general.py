@@ -8,6 +8,7 @@ class ResourceBase(BaseModel):
     name: str
     description: str | None = Field(default=None)
     labels: dict[str, str] = Field(default_factory=dict)
+    annotations: dict[str, str] = Field(default_factory=dict)
 
 
 class ResourceStates(BaseModel):

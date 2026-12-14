@@ -1,14 +1,16 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { ApiError } from '@shared/api'
+import { ApiError, setAuthToken } from '@shared/api'
 import {
   createSandboxRequest,
   deleteSandboxRequest,
   fetchSandboxes,
-  updateSandboxRequest,
+  fetchSandboxById,
+  fetchSandboxKubeconfig,
 } from './sandboxApi'
 
 describe('sandboxApi', () => {
   afterEach(() => {
+    setAuthToken(null)
     vi.restoreAllMocks()
   })
 
@@ -18,8 +20,8 @@ describe('sandboxApi', () => {
       total: 0,
       offset: 9,
       limit: 9,
-      hasMore: false,
-      countsByStatus: { ready: 0, provisioning: 0, updating: 0, removing: 0, failed: 0 },
+      has_more: false,
+      counts_by_status: { ready: 0, provisioning: 0, removing: 0, failed: 0 },
     }
     const fetchSpy = vi.spyOn(globalThis, 'fetch').mockResolvedValue(
       new Response(JSON.stringify(mockResponse), {
@@ -28,49 +30,74 @@ describe('sandboxApi', () => {
       }),
     )
 
-    const result = await fetchSandboxes({ q: 'billing', status: 'ready', offset: 9, limit: 9 })
+    const result = await fetchSandboxes({
+      q: 'billing',
+      status: 'ready',
+      sortBy: 'name',
+      sortOrder: 'asc',
+      offset: 9,
+      limit: 9,
+    })
     expect(result.total).toBe(0)
     expect(fetchSpy).toHaveBeenCalledTimes(1)
     const calledUrl = String(fetchSpy.mock.calls[0]?.[0])
     expect(calledUrl).toContain('/api/v1/sandboxes?')
     expect(calledUrl).toContain('q=billing')
     expect(calledUrl).toContain('status=ready')
+    expect(calledUrl).toContain('sort_by=name')
+    expect(calledUrl).toContain('sort_order=asc')
     expect(calledUrl).toContain('offset=9')
   })
 
-  it('sends POST, PATCH, DELETE requests and throws ApiError on failure', async () => {
+  it('sends auth header, create, kubeconfig and delete requests and maps API errors', async () => {
+    setAuthToken('access-token')
+
     const fetchSpy = vi
       .spyOn(globalThis, 'fetch')
       .mockResolvedValueOnce(
-        new Response(JSON.stringify({ id: 'sbx-1', token: 'tok', kubeconfig: 'yaml' }), {
-          status: 201,
+        new Response(
+          JSON.stringify({
+            id: 'sb-1',
+            name: 'test',
+            owner: 'Alice',
+            description: null,
+            status: 'ready',
+            namespace: 'sandbox-1',
+            endpoint: 'https://localhost:8443/k8s/clusters/local',
+            created_at: '2026-12-01T14:00:00.000Z',
+            kubeconfig: 'yaml',
+          }),
+          { status: 201 },
+        ),
+      )
+      .mockResolvedValueOnce(
+        new Response(JSON.stringify({ kubeconfig: 'apiVersion: v1\nkind: Config\n' }), {
+          status: 200,
         }),
       )
+      .mockResolvedValueOnce(new Response(null, { status: 204 }))
       .mockResolvedValueOnce(
-        new Response(JSON.stringify({ id: 'sbx-1', name: 'next' }), { status: 200 }),
-      )
-      .mockResolvedValueOnce(
-        new Response(JSON.stringify({ deleted: true, id: 'sbx-1' }), { status: 200 }),
-      )
-      .mockResolvedValueOnce(
-        new Response(JSON.stringify({ statusMessage: 'Sandbox not found' }), { status: 404 }),
+        new Response(JSON.stringify({ detail: 'Песочница не найдена' }), { status: 404 }),
       )
 
     const created = await createSandboxRequest({ name: 'test' })
-    expect(created.id).toBe('sbx-1')
+    expect(created.id).toBe('sb-1')
 
-    const updated = await updateSandboxRequest('sbx-1', { name: 'next' })
-    expect(updated.name).toBe('next')
+    const kubeconfig = await fetchSandboxKubeconfig('sb-1')
+    expect(kubeconfig.kubeconfig).toContain('apiVersion: v1')
 
-    const deleted = await deleteSandboxRequest('sbx-1')
-    expect(deleted.deleted).toBe(true)
+    const deleted = await deleteSandboxRequest('sb-1')
+    expect(deleted).toBeUndefined()
 
-    await expect(fetchSandboxes()).rejects.toMatchObject({
+    await expect(fetchSandboxById('sb-1')).rejects.toMatchObject({
       name: 'ApiError',
       status: 404,
-      message: 'Sandbox not found',
+      message: 'Песочница не найдена',
     })
     expect(fetchSpy).toHaveBeenCalledTimes(4)
+
+    const headers = (fetchSpy.mock.calls[0]?.[1]?.headers ?? {}) as Record<string, string>
+    expect(headers.Authorization).toBe('Bearer access-token')
     expect(ApiError).toBeDefined()
   })
 })

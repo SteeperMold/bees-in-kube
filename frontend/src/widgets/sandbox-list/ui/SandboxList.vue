@@ -3,7 +3,6 @@ import { onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { AlertCircle, ArrowDown, Inbox, Plus, RotateCcw, Trash2 } from '@lucide/vue'
 import { Motion } from 'motion-v'
 import { SandboxCard, type SandboxItem } from '@entities/sandbox'
-import { DownloadKubeconfigButton } from '@features/download-kubeconfig'
 import { GlassButton, GlassSkeleton, LiquidGlassSurface } from '@shared/ui'
 
 const props = defineProps<{
@@ -13,6 +12,7 @@ const props = defineProps<{
   hasMore: boolean
   errorMessage: string
   hasActiveFilters: boolean
+  canDelete: boolean
 }>()
 
 const emit = defineEmits<{
@@ -135,8 +135,8 @@ onBeforeUnmount(() => {
             @select="emit('select', $event)"
           >
             <template #actions>
-              <DownloadKubeconfigButton :sandbox-id="sandbox.id" compact variant="ghost" />
               <button
+                v-if="canDelete"
                 type="button"
                 class="flex h-8 w-8 cursor-pointer items-center justify-center rounded-full text-[var(--ios-text-tertiary)] transition-colors hover:bg-rose-500/12 hover:text-rose-500 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--ios-tint)]"
                 title="Удалить"

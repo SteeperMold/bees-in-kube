@@ -6,20 +6,12 @@ import SandboxList from './SandboxList.vue'
 const sampleSandbox: SandboxItem = {
   id: 'sbx-1001',
   name: 'billing-preview',
-  namespace: 'sandbox-1001',
-  projectId: 'local:p-1001',
-  clusterId: 'local',
-  username: 'sandbox-1001',
-  role: 'project-member',
-  status: 'ready',
-  transitioning: 'no',
-  endpoint: 'https://localhost:8443/k8s/clusters/local',
   owner: 'alex.morozov',
   description: 'Sandbox description',
-  labels: { env: 'staging' },
-  resources: { cpuLimit: '2000m', memoryLimit: '4Gi', podsCount: 3, deploymentsCount: 1 },
-  createdAt: '2026-12-01T14:00:00.000Z',
-  updatedAt: '2026-12-01T14:00:00.000Z',
+  status: 'ready',
+  namespace: 'sandbox-1001',
+  endpoint: 'https://localhost:8443/k8s/clusters/local',
+  created_at: '2026-12-01T14:00:00.000Z',
 }
 
 describe('SandboxList', () => {
@@ -32,6 +24,7 @@ describe('SandboxList', () => {
         hasMore: true,
         errorMessage: '',
         hasActiveFilters: false,
+        canDelete: true,
       },
     })
 
@@ -55,6 +48,7 @@ describe('SandboxList', () => {
         hasMore: false,
         errorMessage: '',
         hasActiveFilters: true,
+        canDelete: true,
       },
     })
 

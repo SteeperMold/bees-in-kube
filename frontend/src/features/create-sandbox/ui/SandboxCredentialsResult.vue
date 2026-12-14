@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue'
-import { Check, Copy, Download, Eye, EyeOff, KeyRound, ShieldAlert, Terminal } from '@lucide/vue'
+import { Check, Copy, Download, ShieldAlert, Terminal } from '@lucide/vue'
 import type { SandboxCreateResponse } from '@entities/sandbox'
 import { copyToClipboard, downloadTextFile } from '@shared/lib'
 import { GlassButton, useToast } from '@shared/ui'
@@ -14,7 +14,6 @@ const emit = defineEmits<{
 }>()
 
 const { push } = useToast()
-const tokenVisible = ref(false)
 const copiedField = ref<string | null>(null)
 
 const kubectlSnippet = computed(() =>
@@ -55,8 +54,8 @@ function downloadKubeconfig() {
     >
       <ShieldAlert class="mt-0.5 h-4 w-4 shrink-0 text-amber-600 dark:text-amber-400" />
       <p class="leading-relaxed">
-        Токен пользователя <span class="font-mono">{{ sandbox.username }}</span> показывается
-        <strong>только один раз</strong>. Скачайте kubeconfig до закрытия окна.
+        Kubeconfig содержит токен доступа. Скачайте его до закрытия окна; для авторизованного
+        владельца он доступен повторно на странице песочницы.
       </p>
     </div>
 
@@ -83,42 +82,6 @@ function downloadKubeconfig() {
         </dd>
       </div>
     </dl>
-
-    <div class="ios-grouped space-y-2 rounded-2xl p-4">
-      <div class="flex items-center justify-between gap-2">
-        <span
-          class="inline-flex items-center gap-1.5 text-xs font-medium text-[var(--ios-text-secondary)]"
-        >
-          <KeyRound class="h-3.5 w-3.5 text-[var(--ios-tint)]" />
-          Одноразовый токен
-        </span>
-        <div class="flex items-center gap-1.5">
-          <button
-            type="button"
-            class="ios-fill flex h-6.5 cursor-pointer items-center gap-1 rounded-full px-2.5 text-xs text-[var(--ios-text-primary)]"
-            @click="tokenVisible = !tokenVisible"
-          >
-            <EyeOff v-if="tokenVisible" class="h-3 w-3" />
-            <Eye v-else class="h-3 w-3" />
-            {{ tokenVisible ? 'Скрыть' : 'Показать' }}
-          </button>
-          <button
-            type="button"
-            class="ios-fill flex h-6.5 cursor-pointer items-center gap-1 rounded-full px-2.5 text-xs text-[var(--ios-text-primary)]"
-            @click="copyValue('token', sandbox.token, 'Токен')"
-          >
-            <Check v-if="copiedField === 'token'" class="h-3 w-3 text-emerald-500" />
-            <Copy v-else class="h-3 w-3" />
-            Копировать
-          </button>
-        </div>
-      </div>
-      <div
-        class="ios-code overflow-x-auto rounded-xl px-3 py-2 font-mono text-xs text-[var(--ios-text-primary)]"
-      >
-        {{ tokenVisible ? sandbox.token : '••••••••••••••••••••••••••••••••••••••••' }}
-      </div>
-    </div>
 
     <div class="ios-grouped space-y-2 rounded-2xl p-4">
       <div class="flex items-center justify-between gap-2">

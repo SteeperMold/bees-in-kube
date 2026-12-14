@@ -9,6 +9,7 @@ export class ApiError extends Error {
 }
 
 let configuredApiBase = '/api/v1'
+let authToken: string | null = null
 
 export function setApiBase(base: string): void {
   configuredApiBase = base.replace(/\/+$/, '') || '/api/v1'
@@ -18,10 +19,50 @@ export function getApiBase(): string {
   return configuredApiBase
 }
 
+export function setAuthToken(token: string | null): void {
+  authToken = token
+}
+
+function extractErrorMessage(payload: unknown, fallback: string): string {
+  if (!payload || typeof payload !== 'object') {
+    return fallback
+  }
+
+  const data = payload as { detail?: unknown; statusMessage?: unknown; message?: unknown }
+
+  if (typeof data.detail === 'string' && data.detail) {
+    return data.detail
+  }
+
+  if (Array.isArray(data.detail)) {
+    const messages = data.detail
+      .map((item) => {
+        if (item && typeof item === 'object' && 'msg' in item) {
+          return String(item.msg)
+        }
+        return ''
+      })
+      .filter(Boolean)
+    if (messages.length > 0) {
+      return messages.join('; ')
+    }
+  }
+
+  if (typeof data.statusMessage === 'string' && data.statusMessage) {
+    return data.statusMessage
+  }
+
+  if (typeof data.message === 'string' && data.message) {
+    return data.message
+  }
+
+  return fallback
+}
+
 export async function apiFetch<T>(
   path: string,
   options: {
-    method?: 'GET' | 'POST' | 'PATCH' | 'DELETE'
+    method?: 'GET' | 'POST' | 'DELETE'
     query?: Record<string, string | number | undefined>
     body?: unknown
     signal?: AbortSignal
@@ -45,6 +86,10 @@ export async function apiFetch<T>(
     Accept: 'application/json',
   }
 
+  if (authToken) {
+    headers.Authorization = `Bearer ${authToken}`
+  }
+
   let bodyPayload: string | undefined
   if (options.body !== undefined) {
     headers['Content-Type'] = 'application/json'
@@ -61,13 +106,21 @@ export async function apiFetch<T>(
   if (!response.ok) {
     let errorMessage = `HTTP ${response.status}`
     try {
-      const data = (await response.json()) as { statusMessage?: string; message?: string }
-      errorMessage = data.statusMessage || data.message || errorMessage
+      errorMessage = extractErrorMessage(await response.json(), errorMessage)
     } catch {
       errorMessage = response.statusText || errorMessage
     }
     throw new ApiError(errorMessage, response.status)
   }
 
-  return (await response.json()) as T
+  if (response.status === 204) {
+    return undefined as T
+  }
+
+  const text = await response.text()
+  if (!text) {
+    return undefined as T
+  }
+
+  return JSON.parse(text) as T
 }

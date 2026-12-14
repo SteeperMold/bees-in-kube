@@ -3,22 +3,14 @@ import { flushPromises, mount } from '@vue/test-utils'
 import { SandboxesPage } from '@pages/sandboxes'
 
 const mockSandbox = {
-  id: 'sbx-test1',
+  id: 'sb-test1',
   name: 'checkout-preview',
-  namespace: 'sandbox-test1',
-  projectId: 'local:p-test1',
-  clusterId: 'local',
-  username: 'sandbox-test1',
-  role: 'project-member',
-  status: 'ready',
-  transitioning: 'no',
-  endpoint: 'https://localhost:8443/k8s/clusters/local',
   owner: 'alex.morozov',
   description: 'Checkout preview environment',
-  labels: { env: 'staging' },
-  resources: { cpuLimit: '2000m', memoryLimit: '4Gi', podsCount: 4, deploymentsCount: 2 },
-  createdAt: '2026-12-01T14:00:00.000Z',
-  updatedAt: '2026-12-01T14:00:00.000Z',
+  status: 'ready',
+  namespace: 'sandbox-test1',
+  endpoint: 'https://localhost:8443/k8s/clusters/local',
+  created_at: '2026-12-01T14:00:00.000Z',
 }
 
 describe('SandboxesPage', () => {
@@ -46,11 +38,10 @@ describe('SandboxesPage', () => {
             total: 1,
             offset: 0,
             limit: 9,
-            hasMore: false,
-            countsByStatus: {
+            has_more: false,
+            counts_by_status: {
               ready: 1,
               provisioning: 0,
-              updating: 0,
               removing: 0,
               failed: 0,
             },
